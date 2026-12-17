@@ -104,6 +104,18 @@ export function markExpiredCredentials(db: DB, accountId?: string): number {
   return (accountId ? db.prepare(sql).run(accountId) : db.prepare(sql).run()).changes;
 }
 
+/**
+ * Users the expiry sweep should look at: active, auto_cleanup 1, delete_in_ionos, with at least one DCD token
+ * marked expired more than `graceDays` ago. The sweep then checks every rule again inside the per-user lock.
+ */
+export function listUsersDueForSweep(db: DB, graceDays: number): Array<{ id: string }> {
+  return db.prepare(`SELECT id FROM managed_users u
+    WHERE u.status = 'active' AND u.auto_cleanup = 1 AND u.delete_mode = 'delete_in_ionos'
+      AND EXISTS (SELECT 1 FROM user_credentials c WHERE c.user_id = u.id AND c.kind = 'dcd_token' AND c.status = 'expired'
+        AND datetime(c.expires_at) <= datetime('now', ?))
+    ORDER BY u.created_at, u.id`).all(`-${graceDays} days`) as Array<{ id: string }>;
+}
+
 export interface UserStats {
   users: number;
   tokensActive: number;

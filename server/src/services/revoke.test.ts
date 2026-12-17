@@ -17,7 +17,6 @@ const { openWorkspace } = await import('../workspace/registry.js');
 const q = await import('../workspace/queries.js');
 const { encryptWith } = await import('./crypto.js');
 const { revokeManagedToken, regenerateToken } = await import('./token-creator.js');
-const { runExpiredSweep } = await import('./expired-sweep.js');
 
 const ws = openWorkspace('owner@ionos.com');
 const acc = addTestAccount(ws, 100);
@@ -31,7 +30,6 @@ function addToken(id: string, over: Partial<NewTokenRow> = {}, w = ws, accountId
   });
 }
 const statusOf = (id: string, w = ws) => q.getManagedTokenById(w.db, id)!.status;
-const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
 
 // replaced in Task 12
 test.skip('revoke deletes user and group, then marks revoked', async () => {
@@ -90,43 +88,4 @@ test.skip('regenerate refuses revoked tokens', async () => {
 // replaced in Task 12
 test.skip('unknown token id is a 404', async () => {
   await assert.rejects(() => revokeManagedToken(ws, 'nope'), (e: any) => e.code === 'NOT_FOUND');
-});
-
-// replaced in Task 10
-test.skip('sweep: cleans per workspace with that account, skips accounts whose token expired', async () => {
-  deleteStatus = {};
-  const dead = q.getAccountByContract(ws.db, 101)!.id;
-  addToken('old', { expires_at: ago(10), status: 'expired' });
-  addToken('recent', { expires_at: ago(1), status: 'expired' });
-  addToken('old-dead', { expires_at: ago(10), status: 'expired' }, ws, dead);
-
-  const other = openWorkspace('second@ionos.com');
-  const otherAcc = addTestAccount(other, 100); // same contract number, different user: fully separate
-  addToken('old-other', { expires_at: ago(10), status: 'expired' }, other, otherAcc);
-
-  const r = await runExpiredSweep();
-  assert.equal(r.cleaned, 2);
-  assert.equal(r.skipped, 1);
-  assert.ok(q.getManagedTokenById(ws.db, 'old')!.cleaned_up_at);
-  assert.ok(q.getManagedTokenById(other.db, 'old-other')!.cleaned_up_at);
-  assert.equal(q.getManagedTokenById(ws.db, 'recent')!.cleaned_up_at, null);
-  assert.equal(q.getManagedTokenById(ws.db, 'old-dead')!.cleaned_up_at, null);
-  assert.equal((await runExpiredSweep()).cleaned, 0); // idempotent
-});
-
-// replaced in Task 10
-test.skip('sweep: one broken workspace counts as failed, the others are still cleaned (keep this test last)', async () => {
-  deleteStatus = {};
-  const broken = openWorkspace('broken@ionos.com');
-  addTestAccount(broken, 300);
-  broken.db.close(); // any query on it now throws
-  addToken('old-2', { expires_at: ago(10), status: 'expired' });
-
-  const err = console.error;
-  console.error = () => {}; // the per-workspace error log is expected here
-  let r;
-  try { r = await runExpiredSweep(); } finally { console.error = err; }
-  assert.equal(r.failed, 1);
-  assert.equal(r.cleaned, 1);
-  assert.ok(q.getManagedTokenById(ws.db, 'old-2')!.cleaned_up_at);
 });
