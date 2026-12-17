@@ -58,11 +58,11 @@ export function groupNameFor(name: string, shortId: string): string {
   return `tm-${name.replace(/[^a-zA-Z0-9-_ ]/g, '').slice(0, 30)}-${shortId}`;
 }
 
-function isNotFound(err: unknown): boolean {
+export function isNotFound(err: unknown): boolean {
   return axios.isAxiosError(err) && err.response?.status === 404;
 }
 
-function errMsg(err: unknown): string {
+export function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : 'unknown';
 }
 
@@ -106,7 +106,7 @@ function mustGetUser(ws: Workspace, id: string): UserRow {
   return user;
 }
 
-function mustGetActiveUser(ws: Workspace, id: string): UserRow {
+export function mustGetActiveUser(ws: Workspace, id: string): UserRow {
   const user = mustGetUser(ws, id);
   if (user.status === 'deleted') throw new AppError('This user was deleted and cannot be changed.', 'USER_DELETED', 400);
   return user;
