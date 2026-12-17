@@ -10,12 +10,14 @@ The IONOS user is now at the centre. Read [Upgrading from 2.x](README.md#upgradi
 - **Presets** (VDC Operator, S3 only, Read-only, AI Model Hub) replace the built-in templates.
 - **29 IONOS rights**, switched one by one. Four are new: Nextcloud Workspace, Tracing, KMS access, KMS management.
 - **More sharing types.** Datacenters, Kubernetes clusters, IP blocks and snapshots, with edit and share privileges (or view-only).
-- **Edit a user** (rights, shared resources, expiry) and apply it in IONOS.
+- **Edit a user** (rights, shared resources) and apply it in IONOS. A rights edit is refused while the rights in IONOS differ
+  from the tool's; resolve that in the sync check first.
 - **Sync check** against IONOS, one user or all: accept what changed in DCD, or apply the tool's version again.
 - **Adopt** existing IONOS users. Users managed by another Token Manager workspace (a `tkn-…@c<contract>.tokenmanager.internal`
   email or a `tm-`/`tkn-` group) cannot be adopted or deleted from here.
 - **Safe delete.** A bucket check runs first. If buckets were found or could not be verified, you must type
-  `I ACCEPT THE RISK OF LOSING THE BUCKETS`. "Stop managing" leaves IONOS untouched.
+  `I ACCEPT THE RISK OF LOSING THE BUCKETS`. Buckets are not deleted with the user: they stay in IONOS without an owner.
+  "Stop managing" leaves IONOS untouched.
 - **Stricter expiry sweep.** `EXPIRED_CLEANUP_GRACE_DAYS` (default 7, `-1` = off). A user is deleted only if it is active,
   has auto cleanup on and mode "Delete in IONOS", has at least one DCD token and all are expired (not removed) longer than
   the grace days, has no S3 key in the tool or live in IONOS, and the bucket check found no buckets. Otherwise it is skipped and logged.

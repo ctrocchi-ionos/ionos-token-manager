@@ -5,7 +5,7 @@ import { decodeJwtHeader, decodeJwtPayload } from '../config.js';
 import { AppError, NotFoundError, ValidationError } from '../middleware/error-handler.js';
 import { withKeyLock } from '../lib/key-lock.js';
 import { Rollback } from '../lib/rollback.js';
-import { toGroupRights, type RightName } from '../lib/rights.js';
+import { IONOS_RIGHTS, toGroupRights, type RightName } from '../lib/rights.js';
 import { isoUtc } from '../lib/time.js';
 import * as ionosAuth from './ionos-auth.js';
 import * as ionosCloud from './ionos-cloud.js';
@@ -482,8 +482,17 @@ export function updateUserAccess(ws: Workspace, userId: string, req: UpdateUserA
   return withKeyLock(userLockKey(ws, userId), () => updateUserAccessLocked(ws, mustGetActiveUser(ws, userId), req));
 }
 
-/** The body of updateUserAccess; the caller must hold the user lock and pass a row read under it. */
-export async function updateUserAccessLocked(ws: Workspace, user: UserRow, req: UpdateUserAccessRequest): Promise<UserResponse> {
+const RIGHTS_DRIFT = 'Rights were changed in IONOS. Run Check now and resolve the rights difference first.';
+
+/**
+ * The body of updateUserAccess; the caller must hold the user lock and pass a row read under it.
+ * A rights edit is refused (409 RIGHTS_DRIFT) when the live group rights differ from the stored ones, so a change
+ * made in IONOS is never overwritten unseen. `overwriteRightsDrift` (sync re-apply) pushes the stored rights anyway.
+ * Shares: only resources in the stored list that are no longer wanted are unshared; other live shares stay.
+ */
+export async function updateUserAccessLocked(
+  ws: Workspace, user: UserRow, req: UpdateUserAccessRequest, opts: { overwriteRightsDrift?: boolean } = {},
+): Promise<UserResponse> {
   const rights = req.permissions !== undefined ? toGroupRights(req.permissions) : undefined;
   const wanted = req.sharedResources !== undefined ? normalizeShares(req.sharedResources, user.preset_id) : undefined;
   const adminToken = adminTokenFor(ws, user);
@@ -494,6 +503,11 @@ export async function updateUserAccessLocked(ws: Workspace, user: UserRow, req: 
   try {
     if (rights) {
       const group = await ionosCloud.getGroup(adminToken, gid);
+      if (!opts.overwriteRightsDrift) {
+        const stored = toGroupRights(parseJson<Partial<Record<RightName, boolean>>>(user.permissions, {}));
+        const live = toGroupRights(group.properties as Partial<Record<RightName, boolean>>);
+        if (IONOS_RIGHTS.some((r) => stored[r] !== live[r])) throw new AppError(RIGHTS_DRIFT, 'RIGHTS_DRIFT', 409);
+      }
       await ionosCloud.updateGroup(adminToken, gid, group.properties.name, rights);
       uq.updateUser(ws.db, user.id, { permissions: JSON.stringify(rights) });
       done.rights = true;
@@ -511,8 +525,8 @@ export async function updateUserAccessLocked(ws: Workspace, user: UserRow, req: 
         }
       }
       const keep = new Set(wanted.map((s) => s.resourceId));
-      for (const resourceId of live.keys()) {
-        if (keep.has(resourceId)) continue;
+      for (const { resourceId } of parseJson<SharedResource[]>(user.shared_resources, [])) {
+        if (keep.has(resourceId) || !live.has(resourceId)) continue;
         try {
           await ionosCloud.unshareResource(adminToken, gid, resourceId);
         } catch (err) {
@@ -523,6 +537,7 @@ export async function updateUserAccessLocked(ws: Workspace, user: UserRow, req: 
       uq.updateUser(ws.db, user.id, { shared_resources: JSON.stringify(wanted) });
     }
   } catch (err) {
+    if (err instanceof AppError && err.code === 'RIGHTS_DRIFT') throw err; // refused before anything was written
     const message = errMsg(err);
     q.insertAuditLog(ws.db, {
       action: 'user.update_access', accountId: user.account_id, entityType: 'user', entityId: user.id,

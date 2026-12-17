@@ -146,7 +146,11 @@ export function deleteUser(
     const check = await checkUserBuckets(adminToken, user.ionos_user_id, timing.sleep);
     if (needsPhrase(check) && opts.phrase !== BUCKET_RISK_PHRASE) {
       const why = check.verified ? `The user owns ${check.buckets.length} bucket(s).` : 'Buckets could not be verified.';
-      throw new AppError(`${why} Type the phrase to confirm the delete.`, 'PHRASE_REQUIRED', 400, { bucketCheck: check });
+      throw new AppError(
+        `${why} Buckets are NOT deleted with the user: they stay in IONOS without an owner, nobody can reach them with ` +
+        "this user's keys, and they may still cost money. Empty or move them first, or type the phrase to confirm the delete.",
+        'PHRASE_REQUIRED', 400, { bucketCheck: check },
+      );
     }
     await deleteInIonosLocked(ws, user, adminToken, {
       details: { mode: opts.mode, buckets: check.buckets.map((b) => b.name) },

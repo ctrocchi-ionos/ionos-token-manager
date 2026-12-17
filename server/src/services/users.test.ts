@@ -310,6 +310,9 @@ test('share diff: exactly one PUT (changed), POST (added) and DELETE (removed); 
   seedUser('diff', { shares: live });
   reset((method, url) => {
     if (method === 'GET' && url === '/um/groups/G-diff/users') return { status: 200, data: { items: [{ id: 'U-diff' }] } };
+    if (method === 'GET' && url === '/um/groups/G-diff?depth=1') {
+      return { status: 200, data: { id: 'G-diff', properties: { name: 'tm-app-1234abcd', s3Privilege: true } } };
+    }
     if (method === 'GET' && url === '/um/groups/G-diff/shares?depth=1') {
       return { status: 200, data: { items: live.map((s) => ({ id: s.resourceId, properties: { editPrivilege: s.editPrivilege, sharePrivilege: s.sharePrivilege } })) } };
     }
@@ -335,6 +338,35 @@ test('share diff: exactly one PUT (changed), POST (added) and DELETE (removed); 
   assert.deepEqual(r.sharedResources.map((s) => s.resourceId), ['A', 'B', 'D']);
   assert.equal(r.permissions.reserveIp, true);
   assert.deepEqual(JSON.parse(uq.getUser(ws.db, 'diff')!.shared_resources), wanted);
+});
+
+test('share edit: a live share the tool never stored is left alone; only stored − wanted is unshared', async () => {
+  const A = { resourceId: 'A', type: 'datacenter', name: 'a', editPrivilege: false, sharePrivilege: false };
+  seedUser('handmade', { shares: [A] });
+  reset((method, url) => {
+    if (method === 'GET' && url === '/um/groups/G-handmade/users') return { status: 200, data: { items: [{ id: 'U-handmade' }] } };
+    if (method === 'GET' && url === '/um/groups/G-handmade/shares?depth=1') {
+      return { status: 200, data: { items: [
+        { id: 'A', properties: { editPrivilege: false, sharePrivilege: false } },
+        { id: 'X-HAND', properties: { editPrivilege: true, sharePrivilege: true } }, // shared by hand in IONOS
+      ] } };
+    }
+    return undefined;
+  });
+  await svc.updateUserAccess(ws, 'handmade', { sharedResources: [] });
+  assert.deepEqual(calls.filter((c) => !c.startsWith('GET')), ['DELETE /um/groups/G-handmade/shares/A']);
+  assert.equal(uq.getUser(ws.db, 'handmade')!.shared_resources, '[]');
+});
+
+test('rights edit: live rights differ from the stored rights → 409 RIGHTS_DRIFT, nothing written', async () => {
+  seedUser('drifted'); // stored s3Privilege on; the default group answer has every right off
+  reset((method, url) => (method === 'GET' && url === '/um/groups/G-drifted/users'
+    ? { status: 200, data: { items: [{ id: 'U-drifted' }] } } : undefined));
+  await assert.rejects(svc.updateUserAccess(ws, 'drifted', { permissions: { reserveIp: true } }), (e: any) =>
+    e.statusCode === 409 && e.code === 'RIGHTS_DRIFT'
+    && e.message === 'Rights were changed in IONOS. Run Check now and resolve the rights difference first.');
+  assert.ok(!calls.some((c) => !c.startsWith('GET')));
+  assert.equal(uq.getUser(ws.db, 'drifted')!.permissions, JSON.stringify({ s3Privilege: true }));
 });
 
 test('updateUserAccess: IONOS share failure → DB shares unchanged', async () => {

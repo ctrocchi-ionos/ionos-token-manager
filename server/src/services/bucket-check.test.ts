@@ -104,6 +104,41 @@ describe('checkUserBuckets', () => {
     return { status: 200 };
   });
 
+  it('a new key not yet known (403) is retried with waits 5 s, 5 s, 10 s before the endpoint counts as failed', async () => {
+    const sleeps: number[] = [];
+    let fra = 0;
+    setup((url) => {
+      if (url.includes('eu-central-1')) return ++fra <= 2 ? { status: 403 } : { status: 200, data: xml('late') };
+      return { status: 200, data: xml() };
+    });
+    const r = await checkUserBuckets(T, 'U1', async (ms) => { sleeps.push(ms); });
+    assert.equal(r.verified, true);
+    assert.deepEqual(r.buckets, [{ name: 'late', endpoint: 's3.eu-central-1.ionoscloud.com' }]);
+    assert.deepEqual(sleeps, [5000, 5000, 5000]); // propagation, then two retries
+
+    sleeps.length = 0;
+    const calls = setup((url) => (url.includes('eu-central-2') ? { status: 403 } : { status: 200, data: xml() }));
+    const r2 = await checkUserBuckets(T, 'U1', async (ms) => { sleeps.push(ms); });
+    assert.equal(r2.verified, false);
+    assert.match(r2.reason!, /s3\.eu-central-2\.ionoscloud\.com \(HTTP 403\)/);
+    assert.deepEqual(sleeps, [5000, 5000, 5000, 10000]);
+    assert.equal(calls.filter((c) => c === 'GET https://s3.eu-central-2.ionoscloud.com/').length, 4);
+    assert.ok(calls.includes('DELETE /um/users/U1/s3keys/TMP'));
+  });
+
+  it('IONOS refuses the temporary key with 403: not verified, plain reason', async () => {
+    mockIonos((m, url) => {
+      if (m === 'GET' && url.includes('/s3keys')) return { status: 200, data: keyItems(0) };
+      if (m === 'POST') return { status: 403 };
+      return { status: 200 };
+    });
+    const r = await checkUserBuckets(T, 'U1', noSleep);
+    assert.deepEqual(r, {
+      verified: false, buckets: [],
+      reason: 'IONOS refused a temporary S3 key (users without the S3 right cannot get one), so buckets could not be checked.',
+    });
+  });
+
   it('a 200 with an empty body is not a bucket list: not verified, endpoint named', async () => {
     const calls = setup((url) => (url.includes('eu-south-2') ? { status: 200, data: '' } : { status: 200, data: xml('a') }));
     const r = await checkUserBuckets(T, 'U1', noSleep);

@@ -15,6 +15,8 @@ import { isoUtc } from '../lib/time.js';
 const router = Router();
 router.use(requireAccount);
 
+const GROUP_LOOKUPS_AT_ONCE = 5;
+
 /** Names of the user's IONOS groups. */
 async function groupNames(adminToken: string, ionosUserId: string): Promise<string[]> {
   return (await ionosCloud.listUserGroups(adminToken, ionosUserId)).map((g) => g.name);
@@ -52,13 +54,21 @@ router.get('/users', asyncHandler(async (req: Request, res: Response) => {
 
   const managedByUserId = new Map(managedUsers.map((t) => [t.ionos_user_id, { id: t.id, name: t.name, status: t.status }]));
 
-  // Group names are only needed for users that are neither the admin nor managed here.
+  // Group names are only needed for users that are neither the admin nor managed here. At most
+  // GROUP_LOOKUPS_AT_ONCE calls run at a time; a user whose groups cannot be read counts as managed elsewhere
+  // (fail-safe: no adopt, no delete) instead of failing the whole list.
   const elsewhere = new Set<string>();
-  await Promise.all(ionosUsers
-    .filter((u) => u.id !== adminUserId && !managedByUserId.has(u.id) && !former.has(u.id))
-    .map(async (u) => {
-      if (isManagedElsewhere(u.properties.email, await groupNames(adminToken, u.id))) elsewhere.add(u.id);
-    }));
+  const queue = ionosUsers.filter((u) => u.id !== adminUserId && !managedByUserId.has(u.id) && !former.has(u.id));
+  await Promise.all(Array.from({ length: Math.min(GROUP_LOOKUPS_AT_ONCE, queue.length) }, async () => {
+    for (let u = queue.shift(); u; u = queue.shift()) {
+      try {
+        if (isManagedElsewhere(u.properties.email, await groupNames(adminToken, u.id))) elsewhere.add(u.id);
+      } catch (err) {
+        console.warn(`[Account] Could not read the groups of user ${u.id}: ${err instanceof Error ? err.message : String(err)}`);
+        elsewhere.add(u.id);
+      }
+    }
+  }));
 
   const users = ionosUsers.map((u) => {
     const isAdmin = u.id === adminUserId;

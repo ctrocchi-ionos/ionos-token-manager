@@ -93,6 +93,8 @@ test('user has 5 S3 keys: preview says not verified, delete without the phrase â
 
   reset({ keys: 5, buckets: [], members: ['U-five'] });
   await rejects(del.deleteUser(ws, 'five', { mode: 'delete_in_ionos' }), 'PHRASE_REQUIRED', 400);
+  await assert.rejects(del.deleteUser(ws, 'five', { mode: 'delete_in_ionos' }), (e: Error) =>
+    /Buckets are NOT deleted with the user/.test(e.message) && /without an owner/.test(e.message));
   await rejects(del.deleteUser(ws, 'five', { mode: 'delete_in_ionos', phrase: 'i accept the risk of losing the buckets' }), 'PHRASE_REQUIRED', 400);
   assert.deepEqual(calls.filter((c) => c.startsWith('DELETE')), []);
   assert.equal(uq.getUser(ws.db, 'five')!.status, 'active');

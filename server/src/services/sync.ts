@@ -304,17 +304,36 @@ async function acceptLocked(ws: Workspace, user: UserRow, it: DriftItem, adminTo
   }
 }
 
+/** Push the tool's setting for the one resource named by a share item; no other share is touched. */
+async function reapplyShare(user: UserRow, it: DriftItem, adminToken: string): Promise<void> {
+  await assertSoleMember(adminToken, user);
+  const ref = it.id.slice(it.id.indexOf(':') + 1);
+  const gid = user.ionos_group_id;
+  const want = storedShares(user).find((s) => s.resourceId === ref);
+  if (!want) { // share-extra: the tool does not share it
+    try {
+      await ionosCloud.unshareResource(adminToken, gid, ref);
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+    }
+  } else if (it.kind === 'share-missing') {
+    await ionosCloud.shareResourceWithGroup(adminToken, gid, ref, want.editPrivilege, want.sharePrivilege);
+  } else {
+    await ionosCloud.updateShare(adminToken, gid, ref, want.editPrivilege, want.sharePrivilege);
+  }
+}
+
 async function reapplyLocked(ws: Workspace, user: UserRow, it: DriftItem, adminToken: string): Promise<FollowUp> {
   switch (it.kind) {
     // `user` was read under the lock we hold, so a queued edit cannot be overwritten with older values.
     case 'rights':
-      await updateUserAccessLocked(ws, user, { permissions: storedRights(user) });
+      // Re-apply means "push the tool's rights", so the edit path's drift guard is skipped on purpose.
+      await updateUserAccessLocked(ws, user, { permissions: storedRights(user) }, { overwriteRightsDrift: true });
       return null;
     case 'share-missing':
     case 'share-flags':
     case 'share-extra':
-      // Pushes the whole stored share list (the user service diffs it against IONOS).
-      await updateUserAccessLocked(ws, user, { sharedResources: storedShares(user) });
+      await reapplyShare(user, it, adminToken);
       return null;
     case 'group-missing':
       return () => giveOwnGroup(ws, user.id);

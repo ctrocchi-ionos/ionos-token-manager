@@ -93,14 +93,15 @@ export default function UserDetail() {
     queryClient.invalidateQueries({ queryKey: ['user', id] });
     refreshLists();
   };
-  const setUser = (u: ManagedUserDetail | undefined) => {
-    if (u) queryClient.setQueryData(['user', id], { success: true, data: u });
+  /** Cache under the id the request was for: the route may have moved to another user meanwhile. */
+  const setUser = (userId: string, u: ManagedUserDetail | undefined) => {
+    if (u) queryClient.setQueryData(['user', userId], { success: true, data: u });
     refreshLists();
   };
 
   const sync = useMutation({
-    mutationFn: () => syncUser(id),
-    onSuccess: (r) => setUser(r.data),
+    mutationFn: (userId: string) => syncUser(userId),
+    onSuccess: (r, userId) => setUser(userId, r.data),
     onError: (err) => toast.error(`Check failed: ${err.message}`),
   });
 
@@ -109,15 +110,16 @@ export default function UserDetail() {
   useEffect(() => {
     if (user && user.status !== 'deleted' && user.syncStale && autoSynced.current !== id) {
       autoSynced.current = id;
-      sync.mutate();
+      sync.mutate(id);
     }
   }, [user, id, sync]);
 
   const resolve = useMutation({
-    mutationFn: ({ item, action }: { item: DriftItem; action: 'accept' | 'reapply' }) => resolveDrift(id, item.id, action),
+    mutationFn: ({ userId, item, action }: { userId: string; item: DriftItem; action: 'accept' | 'reapply' }) =>
+      resolveDrift(userId, item.id, action),
     onMutate: ({ item }) => setResolvingId(item.id),
-    onSuccess: (r) => {
-      setUser(r.data);
+    onSuccess: (r, { userId }) => {
+      setUser(userId, r.data);
       toast.success('Done');
     },
     onError: (err) => (isGroupShared(err) ? setGroupShared(err.message) : toast.error(err.message)),
@@ -132,7 +134,11 @@ export default function UserDetail() {
       setGroupShared(null);
       refresh();
     },
-    onError: (err) => (isGroupShared(err) ? setGroupShared(err.message) : toast.error(`Save failed: ${err.message}`)),
+    onError: (err) => {
+      if (isGroupShared(err)) setGroupShared(err.message);
+      else if (err instanceof ApiError && err.code === 'RIGHTS_DRIFT') toast.error(err.message);
+      else toast.error(`Save failed: ${err.message}`);
+    },
   });
 
   const ownGroup = useMutation({
@@ -215,6 +221,8 @@ export default function UserDetail() {
   const keys = user.credentials.filter((c) => c.kind === 's3_key');
   const liveKeys = keys.filter(isLive).length;
   const busy = access.isPending || ownGroup.isPending;
+  // A rights edit is refused while IONOS has other rights than the tool: resolve that first.
+  const rightsDrift = user.drift.some((d) => d.kind === 'rights');
 
   const startEdit = (what: 'rights' | 'shares') => {
     setDraftRights({ ...user.permissions });
@@ -246,7 +254,7 @@ export default function UserDetail() {
         </div>
         {!readOnly && (
           <div className="flex gap-2">
-            <button onClick={() => sync.mutate()} disabled={sync.isPending} className={btnSecondary}>
+            <button onClick={() => sync.mutate(id)} disabled={sync.isPending} className={btnSecondary}>
               <RefreshCw className={cn('w-3.5 h-3.5', sync.isPending && 'animate-spin')} />
               {sync.isPending ? 'Checking…' : 'Check now'}
             </button>
@@ -280,7 +288,12 @@ export default function UserDetail() {
       <Section
         title={`Rights (${rightsOn} on)`}
         actions={!readOnly && editing !== 'rights' && (
-          <button onClick={() => startEdit('rights')} disabled={editing !== null} className={btnSecondary}>
+          <button
+            onClick={() => startEdit('rights')}
+            disabled={editing !== null || rightsDrift}
+            title={rightsDrift ? 'Rights were changed in IONOS. Resolve the rights difference first.' : undefined}
+            className={btnSecondary}
+          >
             <Pencil className="w-3.5 h-3.5" />
             Edit
           </button>
@@ -441,7 +454,7 @@ export default function UserDetail() {
           checking={sync.isPending}
           busyId={resolvingId}
           readOnly={readOnly}
-          onResolve={(item, action) => resolve.mutate({ item, action })}
+          onResolve={(item, action) => resolve.mutate({ userId: id, item, action })}
         />
       </Section>
 

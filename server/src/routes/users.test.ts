@@ -224,7 +224,8 @@ test('list: filters, paging, no drift detail; stats and CSV export', async () =>
 });
 
 test('PATCH changes meta and access; an empty body is refused', async () => {
-  reset();
+  reset((method, url) => (method === 'GET' && url === '/um/groups/G-alice-user?depth=1'
+    ? { status: 200, data: { id: 'G-alice-user', properties: { name: 'tm-G-alice-user', s3Privilege: true } } } : undefined));
   const r = await asAlice('/users/alice-user', { method: 'PATCH', body: json({ name: 'Renamed', autoCleanup: false, permissions: { reserveIp: true } }) });
   assert.equal(r.status, 200);
   const u = (await r.json()).data;

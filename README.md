@@ -9,7 +9,7 @@ A self-hosted web app for IONOS Cloud account owners who need to hand out scoped
 - **Users at the centre.** Each user is an IONOS sub-user with its own group. A user can have several DCD tokens and up to 5 S3 keys, each added, paused or removed on its own.
 - **Presets.** Start a new user from VDC Operator, S3 only, Read-only or AI Model Hub. All 29 IONOS group rights can be switched one by one.
 - **Share resources.** Give a user datacenters, Kubernetes clusters, IP blocks or snapshots, edit or view-only.
-- **Edit later.** Change rights, shared resources and expiry on the user page. The change is applied in IONOS.
+- **Edit later.** Change rights and shared resources on the user page. The change is applied in IONOS. A token's expiry is set when it is made; to change it, add a new token and remove the old one.
 - **Sync check.** Compare a user with IONOS. If someone changed it in DCD, accept the change or apply the tool's version again.
 - **Adopt.** Take over an existing IONOS user that the tool did not create.
 - **Safe delete.** Before a user is deleted in IONOS, the app checks for S3 buckets. Or just stop managing the user and leave IONOS as it is.
@@ -112,7 +112,7 @@ To remove a user's data entirely: first have them revoke their tokens (or remove
 
 The first time 3.0 opens a workspace, it moves the data to the new layout (schema v2). It is automatic.
 
-- **Backup first.** Before it changes anything, it saves a copy next to the database: `workspace.db.pre-v2-<epoch ms>`. To go back, stop the app, put that copy back as `workspace.db` and start 2.x.
+- **Backup first.** Before it changes anything, it saves a copy next to the database: `workspace.db.pre-v2-<epoch ms>`. To go back, stop the app, delete `workspace.db-wal` and `workspace.db-shm` (if present), put that copy back as `workspace.db` and start 2.x. Leftover `-wal`/`-shm` files belong to the new database and would corrupt the old one.
 - Every token becomes a user with one DCD token. Passwords, rights, shared resources and expiry are kept. Nothing is deleted in IONOS.
 - The nine built-in templates are replaced by four presets. Your own templates are kept.
 - **`/api/tokens` is removed.** Use `/api/users` instead (a user has `/api/users/:id/tokens` and `/api/users/:id/s3keys`). The old `/tokens/...` pages redirect to the user list.
@@ -193,7 +193,7 @@ Users made by another Token Manager workspace (a colleague on the same contract)
 
 ### Deleting a user
 
-**Delete in IONOS** first checks whether the user owns S3 buckets. IONOS may delete a user's buckets together with the user. If buckets were found, or the check could not be completed (for example the user has 5 S3 keys, or IONOS did not answer), the app asks you to type this exact phrase:
+**Delete in IONOS** first checks whether the user owns S3 buckets. IONOS does **not** delete a user's buckets with the user: they stay in the contract without an owner. Nobody can reach them with this user's keys any more, and they may still cost money, so empty or move them first. If buckets were found, or the check could not be completed (for example the user has 5 S3 keys, or IONOS did not answer), the app asks you to type this exact phrase:
 
 `I ACCEPT THE RISK OF LOSING THE BUCKETS`
 
@@ -209,6 +209,11 @@ Every hour the app marks tokens past their expiry as expired. It deletes a user 
 - the bucket check worked and found no buckets
 
 Otherwise the user is skipped and the reason is logged. `-1` turns the whole cleanup off.
+
+So some users are never cleaned up automatically; delete them by hand:
+
+- Users without the S3 right (for example the Read-only and AI Model Hub presets): IONOS refuses them the temporary S3 key the bucket check needs, so the check can never succeed.
+- Users with a DCD token that was removed by hand (for example during a rotation): that token is not "expired".
 
 ### DCD accounts and their token expiry
 
@@ -232,4 +237,5 @@ npm run typecheck -w server    # server type check
 
 - **Token values and S3 secrets are shown once.** Only the IONOS ids are stored. If one is lost, add a new one and remove the old.
 - **Colleagues on one contract** each have their own workspace. A user one colleague made shows as "managed elsewhere" for the others; only its owner can edit, adopt or delete it. Otherwise remove it in DCD.
-- **Buckets.** The bucket check looks at the user's own S3 endpoints. If it cannot be completed, treat the buckets as unknown.
+- **Buckets.** The bucket check looks at the user's own S3 endpoints. If it cannot be completed, treat the buckets as unknown. Buckets are not deleted with the user; they stay in IONOS without an owner.
+- **Removed DCD tokens** can keep working for up to about 15 seconds while IONOS catches up.

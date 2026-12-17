@@ -99,20 +99,36 @@ export default function DeleteUserDialog({ open, user, onClose, onDeleted }: Del
                       : 'Not its group: the group has other members (or is gone). The user is only removed from it.'}
                   </li>
                   <li>{p.tokens} DCD token(s) and {p.s3Keys} S3 key(s)</li>
-                  {p.bucketCheck.buckets.map((b) => (
-                    <li key={`${b.endpoint}/${b.name}`} className="text-red-700">
-                      Bucket {b.name} <span className="text-red-500">({b.endpoint})</span>
-                    </li>
-                  ))}
                 </ul>
-                {!p.bucketCheck.verified ? (
+                {p.bucketCheck.buckets.length > 0 && (
+                  <div className="space-y-1 text-red-700">
+                    <p className="flex items-start gap-2 font-medium">
+                      <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                      This user owns {p.bucketCheck.buckets.length} bucket(s):
+                    </p>
+                    <ul className="list-disc pl-11 space-y-1">
+                      {p.bucketCheck.buckets.map((b) => (
+                        <li key={`${b.endpoint}/${b.name}`}>
+                          {b.name} <span className="text-red-500">({b.endpoint})</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {!p.bucketCheck.verified && (
                   <p className="flex items-start gap-2 text-red-700">
                     <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                    Buckets could not be verified{p.bucketCheck.reason ? ` (${p.bucketCheck.reason})` : ''}. Any bucket the user owns will be lost.
+                    Buckets could not be verified{p.bucketCheck.reason ? ` (${p.bucketCheck.reason})` : ''}.
                   </p>
-                ) : p.bucketCheck.buckets.length === 0 ? (
+                )}
+                {p.needsPhrase ? (
+                  <p className="text-red-700">
+                    Buckets are NOT deleted. They stay in IONOS without an owner: nobody can reach them with this user's keys,
+                    and they may still cost money. Empty or move them first.
+                  </p>
+                ) : (
                   <p className="text-gray-500">No buckets found.</p>
-                ) : null}
+                )}
 
                 {p.needsPhrase && (
                   <div className="space-y-1">

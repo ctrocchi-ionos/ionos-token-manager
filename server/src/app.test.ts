@@ -5,7 +5,8 @@ import type { AddressInfo } from 'net';
 import { mockIonos, addTestAccount, fakeJwt } from './test-helpers.js';
 
 /** Set by a test to make IONOS answer differently; cleared after use. */
-let ionosOverride: ((method: string, url: string) => { status: number; data?: unknown } | undefined) | undefined;
+type Reply = { status: number; data?: unknown };
+let ionosOverride: ((method: string, url: string) => Reply | Promise<Reply> | undefined) | undefined;
 const calls = mockIonos((method, url) => {
   const over = ionosOverride?.(method, url);
   if (over) return over;
@@ -184,6 +185,37 @@ test('account users: managed here, managed elsewhere (tkn- email or tm- group), 
   const aliceDel = await call('/account/external-users/former', 'alice@ionos.com', { method: 'DELETE', account: aliceAcc });
   assert.equal(aliceDel.status, 200);
   assert.ok(calls.includes('DELETE /um/users/former'));
+});
+
+test('account users: group lookups run at most 5 at a time; a failed lookup marks that user managed elsewhere', async () => {
+  const ids = Array.from({ length: 12 }, (_, i) => `ext-${i}`);
+  let inFlight = 0;
+  let maxInFlight = 0;
+  ionosOverride = (method, url) => {
+    if (method === 'GET' && url === '/um/users?depth=1') {
+      return { status: 200, data: { items: ids.map((id) => ({ id, properties: { email: `${id}@example.com`, firstname: '', lastname: '', administrator: false, active: true } })) } };
+    }
+    const m = url.match(/^\/um\/users\/(ext-\d+)\/groups\?depth=1$/);
+    if (method === 'GET' && m) {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return new Promise<Reply>((r) => setTimeout(() => {
+        inFlight--;
+        r(m[1] === 'ext-3' ? { status: 500 } : { status: 200, data: { items: [{ id: 'g', properties: { name: 'devs' } }] } });
+      }, 5));
+    }
+    return undefined;
+  };
+  try {
+    const r = await call('/account/users', 'alice@ionos.com', { account: aliceAcc });
+    assert.equal(r.status, 200);
+    const byId = Object.fromEntries((await r.json()).data.users.map((u: { ionosUserId: string; category: string }) => [u.ionosUserId, u.category]));
+    assert.equal(byId['ext-3'], 'managed_elsewhere');
+    assert.equal(byId['ext-4'], 'external');
+    assert.ok(maxInFlight <= 5 && maxInFlight > 1, `max in flight ${maxInFlight}`);
+  } finally {
+    ionosOverride = undefined;
+  }
 });
 
 test('backup and restore endpoints are gone', async () => {

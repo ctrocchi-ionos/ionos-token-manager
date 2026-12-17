@@ -63,6 +63,12 @@ const calls = mockIonos(async (method, url, body): Promise<Reply> => {
     world.shares.push({ resourceId: url.split('/').pop()!, ...p });
     return { status: 201 };
   }
+  if (method === 'PUT' && url.startsWith(`/um/groups/${gid}/shares/`)) {
+    const p = (body as { properties: { editPrivilege: boolean; sharePrivilege: boolean } }).properties;
+    const id = url.split('/').pop()!;
+    world.shares = world.shares.map((s) => (s.resourceId === id ? { resourceId: id, ...p } : s));
+    return { status: 200 };
+  }
   if (method === 'DELETE' && url.startsWith(`/um/groups/${gid}/shares/`)) {
     world.shares = world.shares.filter((s) => s.resourceId !== url.split('/').pop());
     return { status: 200 };
@@ -152,7 +158,7 @@ test('rights: accept copies the IONOS rights into the DB, IONOS untouched', asyn
   assert.equal(uq.getUser(ws.db, 'u1')!.sync_state, '[]');
 });
 
-test('rights: reapply pushes the stored rights (all 29) to IONOS', async () => {
+test('rights: reapply pushes the stored rights (all 29) to IONOS, past the RIGHTS_DRIFT guard of the edit path', async () => {
   setup();
   world.group!.rights.createDataCenter = true;
   await sync.syncUser(ws, 'u1');
@@ -250,12 +256,40 @@ test('shares: missing, extra and changed flags are separate items; accept update
   assert.deepEqual(mutations(), []);
 });
 
-test('shares: reapply pushes the stored shares back to IONOS', async () => {
+test('shares: reapply acts only on the one resource of the item', async () => {
+  setup();
+  uq.updateUser(ws.db, 'u1', {
+    shared_resources: JSON.stringify([DC, { resourceId: 'IP1', type: 'ipblock', name: 'ip', editPrivilege: false, sharePrivilege: false }]),
+  });
+  // DC1 missing, IP1 with other flags, DC2 shared by hand.
+  world.shares = [{ resourceId: 'IP1', editPrivilege: true, sharePrivilege: true }, { resourceId: 'DC2', editPrivilege: true, sharePrivilege: true }];
+  await sync.syncUser(ws, 'u1');
+
+  calls.length = 0;
+  await sync.resolveDrift(ws, 'u1', 'share:DC1', 'reapply');
+  assert.deepEqual(mutations(), ['POST /um/groups/G-u1/shares/DC1']);
+  assert.deepEqual(bodies.find((b) => b.call === 'POST /um/groups/G-u1/shares/DC1')!.body, { properties: { editPrivilege: true, sharePrivilege: false } });
+
+  calls.length = 0;
+  await sync.resolveDrift(ws, 'u1', 'share:IP1', 'reapply');
+  assert.deepEqual(mutations(), ['PUT /um/groups/G-u1/shares/IP1']);
+
+  calls.length = 0;
+  assert.deepEqual(await sync.resolveDrift(ws, 'u1', 'share:DC2', 'reapply'), []);
+  assert.deepEqual(mutations(), ['DELETE /um/groups/G-u1/shares/DC2']);
+  assert.deepEqual(world.shares.map((s) => [s.resourceId, s.editPrivilege, s.sharePrivilege]).sort(), [
+    ['DC1', true, false], ['IP1', false, false],
+  ]);
+});
+
+test('shares: reapply of one item leaves a hand-made share alone', async () => {
   setup();
   world.shares = [{ resourceId: 'DC2', editPrivilege: true, sharePrivilege: true }];
   await sync.syncUser(ws, 'u1');
-  assert.deepEqual(await sync.resolveDrift(ws, 'u1', 'share:DC1', 'reapply'), []);
-  assert.deepEqual(world.shares, [{ resourceId: 'DC1', editPrivilege: true, sharePrivilege: false }]);
+  calls.length = 0;
+  await sync.resolveDrift(ws, 'u1', 'share:DC1', 'reapply');
+  assert.deepEqual(mutations(), ['POST /um/groups/G-u1/shares/DC1']);
+  assert.ok(world.shares.some((s) => s.resourceId === 'DC2'));
 });
 
 test('migrated group "Dev Cert Platform": "group-name" item; reapply renames it to tm-… keeping the IONOS rights', async () => {
