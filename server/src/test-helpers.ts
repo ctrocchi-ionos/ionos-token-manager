@@ -49,6 +49,8 @@ export function mockIonos(handler: (method: string, url: string, body?: unknown)
     get: (url: string) => respond('GET', url),
     delete: (url: string) => respond('DELETE', url),
     post: (url: string, body?: unknown) => respond('POST', url, body),
+    put: (url: string, body?: unknown) => respond('PUT', url, body),
+    patch: (url: string, body?: unknown) => respond('PATCH', url, body),
   });
   return calls;
 }

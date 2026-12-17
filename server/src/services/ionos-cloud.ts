@@ -8,6 +8,7 @@ import type {
   IonosDatacenterListResponse,
 } from '../types/ionos.js';
 import type { PermissionFlags } from '../types/app.js';
+import { toGroupRights } from '../lib/rights.js';
 
 const CLOUD_BASE = 'https://api.ionos.com/cloudapi/v6';
 
@@ -104,34 +105,7 @@ export async function deleteUser(adminToken: string, userId: string): Promise<vo
 // ── Groups ──
 
 function permissionsToGroupProperties(name: string, permissions: PermissionFlags): IonosGroupProperties {
-  return {
-    name,
-    createDataCenter: permissions.createDataCenter ?? false,
-    createSnapshot: permissions.createSnapshot ?? false,
-    reserveIp: permissions.reserveIp ?? false,
-    accessActivityLog: permissions.accessActivityLog ?? false,
-    createPcc: permissions.createPcc ?? false,
-    s3Privilege: permissions.s3Privilege ?? false,
-    createBackupUnit: permissions.createBackupUnit ?? false,
-    createInternetAccess: permissions.createInternetAccess ?? false,
-    createK8sCluster: permissions.createK8sCluster ?? false,
-    createFlowLog: permissions.createFlowLog ?? false,
-    accessAndManageMonitoring: permissions.accessAndManageMonitoring ?? false,
-    accessAndManageCertificates: permissions.accessAndManageCertificates ?? false,
-    accessAndManageLogging: permissions.accessAndManageLogging ?? false,
-    manageDBaaS: permissions.manageDBaaS ?? false,
-    accessAndManageDns: permissions.accessAndManageDns ?? false,
-    manageRegistry: permissions.manageRegistry ?? false,
-    accessAndManageCdn: permissions.accessAndManageCdn ?? false,
-    accessAndManageVpn: permissions.accessAndManageVpn ?? false,
-    accessAndManageApiGateway: permissions.accessAndManageApiGateway ?? false,
-    accessAndManageKaas: permissions.accessAndManageKaas ?? false,
-    accessAndManageNetworkFileStorage: permissions.accessAndManageNetworkFileStorage ?? false,
-    accessAndManageAiModelHub: permissions.accessAndManageAiModelHub ?? false,
-    createNetworkSecurityGroups: permissions.createNetworkSecurityGroups ?? false,
-    accessAndManageIamResources: permissions.accessAndManageIamResources ?? false,
-    manageDataplatform: permissions.manageDataplatform ?? false,
-  };
+  return { name, ...toGroupRights(permissions) };
 }
 
 export async function createGroup(adminToken: string, name: string, permissions: PermissionFlags): Promise<IonosGroup> {

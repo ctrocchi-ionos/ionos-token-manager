@@ -27,6 +27,7 @@ export const PERMISSION_GROUPS: Record<string, Record<string, string>> = {
     accessAndManageCdn: 'CDN',
     accessAndManageVpn: 'VPN',
     accessAndManageApiGateway: 'API Gateway',
+    accessAndManageNextcloudWorkspace: 'Nextcloud Workspace',
   },
   'Observability & Security': {
     accessActivityLog: 'Activity Log',
@@ -34,6 +35,9 @@ export const PERMISSION_GROUPS: Record<string, Record<string, string>> = {
     accessAndManageCertificates: 'Certificate Manager',
     accessAndManageLogging: 'Logging Service',
     accessAndManageIamResources: 'IAM Resources',
+    accessAndManageTracing: 'Tracing',
+    accessKms: 'KMS: use keys',
+    manageKms: 'KMS: manage keys',
   },
   'AI & ML': {
     accessAndManageAiModelHub: 'AI Model Hub',

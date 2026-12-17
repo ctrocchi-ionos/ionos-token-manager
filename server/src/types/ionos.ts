@@ -64,6 +64,10 @@ export interface IonosGroupProperties {
   createNetworkSecurityGroups?: boolean;
   accessAndManageIamResources?: boolean;
   manageDataplatform?: boolean;
+  accessAndManageTracing?: boolean;
+  accessAndManageNextcloudWorkspace?: boolean;
+  accessKms?: boolean;
+  manageKms?: boolean;
 }
 
 export interface IonosGroup {
