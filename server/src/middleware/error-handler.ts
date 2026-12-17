@@ -13,13 +13,6 @@ export class AppError extends Error {
   }
 }
 
-export class TokenCreationError extends AppError {
-  constructor(message: string, public step: string, public rollbackResult?: unknown) {
-    super(message, 'TOKEN_CREATION_FAILED', 500, { step, rollbackResult });
-    this.name = 'TokenCreationError';
-  }
-}
-
 export class ValidationError extends AppError {
   constructor(message: string, details?: unknown) {
     super(message, 'VALIDATION_ERROR', 400, details);

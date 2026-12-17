@@ -2,8 +2,6 @@ import '../test-setup.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import type { NewTokenRow } from './queries.js'; // type-only: erased, does not load the module early
-
 const { openWorkspace } = await import('./registry.js');
 const q = await import('./queries.js');
 const users = await import('./users-queries.js');
@@ -14,16 +12,6 @@ const db = ws.db;
 function account(id: string, contract: number) {
   q.insertAccount(db, { id, label: `L${contract}`, contract_number: contract, admin_user_id: 'u', token_enc: 'enc', token_id: 'k', issued_at: null, expires_at: null });
 }
-function token(id: string, accountId: string, over: Partial<NewTokenRow> = {}) {
-  q.insertManagedToken(db, {
-    id, account_id: accountId, name: id, description: null, ionos_token_id: `t-${id}`, ionos_user_id: `u-${id}`,
-    ionos_group_id: `g-${id}`, sub_user_email: `${id}@x`, sub_user_password_enc: 'p', permissions: '{}',
-    shared_resources: '[]', template_id: null, ttl_seconds: 60,
-    expires_at: new Date(Date.now() + 86400_000).toISOString(), status: 'active', cleanup_on_delete: 1, ...over,
-  });
-}
-const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
-
 account('acc-1', 111);
 account('acc-2', 222);
 
@@ -32,21 +20,32 @@ test('contract numbers are unique per workspace', () => {
   assert.equal(q.getAccountByContract(db, 222)?.id, 'acc-2');
 });
 
-// replaced in Task 12
-test.skip('token lists and stats are scoped to one account', () => {
-  token('t1', 'acc-1');
-  token('t2', 'acc-2');
-  assert.deepEqual(q.listManagedTokens(db, { accountId: 'acc-1' }).items.map((t) => t.id), ['t1']);
-  assert.equal(q.getTokenStats(db, 'acc-2').total, 1);
+const inDays = (days: number) => new Date(Date.now() + days * 86400_000).toISOString();
+function scopedUser(id: string, accountId: string, tokenExpires: string) {
+  users.insertUser(db, {
+    id, account_id: accountId, name: id, description: null, ionos_user_id: `u-${id}`, ionos_group_id: `g-${id}`, email: `${id}@x`,
+    password_enc: 'p', permissions: '{}', shared_resources: '[]', preset_id: null, origin: 'created',
+    delete_mode: 'delete_in_ionos', auto_cleanup: 1, status: 'active',
+  });
+  users.insertCredential(db, {
+    id: `c-${id}`, user_id: id, kind: 'dcd_token', label: '', ionos_ref: `k-${id}`, ttl_seconds: 60, expires_at: tokenExpires, status: 'active',
+  });
+}
+
+test('user lists and stats are scoped to one account', () => {
+  scopedUser('s1', 'acc-1', inDays(1));
+  scopedUser('s2', 'acc-2', inDays(1));
+  assert.deepEqual(users.listUsers(db, { accountId: 'acc-1' }).map((u) => u.id), ['s1']);
+  assert.equal(users.getUserStats(db, 'acc-2').users, 1);
+  assert.equal(users.getUserStats(db, 'acc-2').tokensExpiring7, 1);
 });
 
-// replaced in Task 12
-test.skip('markExpiredTokens only touches the given account', () => {
-  token('old1', 'acc-1', { expires_at: ago(1) });
-  token('old2', 'acc-2', { expires_at: ago(1) });
-  assert.equal(q.markExpiredTokens(db, 'acc-1'), 1);
-  assert.equal(q.getManagedTokenById(db, 'old1')!.status, 'expired');
-  assert.equal(q.getManagedTokenById(db, 'old2')!.status, 'active');
+test('markExpiredCredentials only touches the given account', () => {
+  scopedUser('old1', 'acc-1', inDays(-1));
+  scopedUser('old2', 'acc-2', inDays(-1));
+  assert.equal(users.markExpiredCredentials(db, 'acc-1'), 1);
+  assert.equal(users.getCredential(db, 'c-old1')!.status, 'expired');
+  assert.equal(users.getCredential(db, 'c-old2')!.status, 'active');
 });
 
 test('deleteAccount removes the account and its users and credentials', () => {

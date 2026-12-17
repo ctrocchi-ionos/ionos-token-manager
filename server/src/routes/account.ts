@@ -1,12 +1,13 @@
 import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
 import * as ionosCloud from '../services/ionos-cloud.js';
 import * as ionosAuth from '../services/ionos-auth.js';
 import * as q from '../workspace/queries.js';
 import { listCredentials, listUsers } from '../workspace/users-queries.js';
 import { getAccountAdminToken, toAccountResponse } from '../services/dcd-accounts.js';
-import { isManagedElsewhere, MANAGED_ELSEWHERE_MESSAGE } from '../services/adopt.js';
+import { adoptUser, isManagedElsewhere, MANAGED_ELSEWHERE_MESSAGE } from '../services/adopt.js';
 import { decodeJwtPayload } from '../config.js';
-import { AppError } from '../middleware/error-handler.js';
+import { AppError, ValidationError } from '../middleware/error-handler.js';
 import { asyncHandler } from '../middleware/async-handler.js';
 import { requireAccount } from '../middleware/workspace.js';
 import { isoUtc } from '../lib/time.js';
@@ -134,6 +135,20 @@ router.delete('/external-users/:userId', asyncHandler(async (req: Request, res: 
   await ionosCloud.deleteUser(adminToken, userId);
   q.insertAuditLog(req.ws.db, { action: 'account.delete_external_user', accountId: req.account.id, entityType: 'user', entityId: userId });
   res.json({ success: true, data: { message: 'User deleted from IONOS' } });
+}));
+
+const adoptSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  password: z.string().max(200).optional(),
+});
+
+// Take an existing IONOS user of the selected account into this workspace
+router.post('/users/:ionosUserId/adopt', asyncHandler(async (req: Request, res: Response) => {
+  const parsed = adoptSchema.safeParse(req.body ?? {});
+  if (!parsed.success) throw new ValidationError('Invalid request', parsed.error.flatten());
+  const adminToken = getAccountAdminToken(req.ws, req.account.id);
+  const user = await adoptUser(req.ws, req.account.id, adminToken, { ionosUserId: req.params.ionosUserId as string, ...parsed.data });
+  res.status(201).json({ success: true, data: user });
 }));
 
 export default router;

@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import type { PermissionFlags } from '../types/app.js';
-import type { AccountRow, AuditRow, TemplateRow, TokenRow, TokenStatus } from './types.js';
+import type { AccountRow, AuditRow, TemplateRow } from './types.js';
 
 type DB = Database.Database;
 
@@ -50,97 +50,6 @@ export function deleteAccount(db: DB, id: string): void {
     db.prepare('DELETE FROM managed_users WHERE account_id = ?').run(id);
     db.prepare('DELETE FROM dcd_accounts WHERE id = ?').run(id);
   })();
-}
-
-// ── Managed tokens ──
-
-export type NewTokenRow = Omit<TokenRow, 'created_at' | 'last_regenerated_at' | 'cleaned_up_at'>;
-
-export interface TokenFilters {
-  accountId?: string;
-  status?: string;
-  search?: string;
-  page?: number;
-  limit?: number;
-}
-
-export function insertManagedToken(db: DB, t: NewTokenRow): void {
-  db.prepare(`INSERT INTO managed_tokens (id, account_id, name, description, ionos_token_id, ionos_user_id, ionos_group_id,
-      sub_user_email, sub_user_password_enc, permissions, shared_resources, template_id, ttl_seconds, expires_at, status, cleanup_on_delete)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(t.id, t.account_id, t.name, t.description, t.ionos_token_id, t.ionos_user_id, t.ionos_group_id,
-      t.sub_user_email, t.sub_user_password_enc, t.permissions, t.shared_resources, t.template_id,
-      t.ttl_seconds, t.expires_at, t.status, t.cleanup_on_delete);
-}
-
-export function getManagedTokenById(db: DB, id: string): TokenRow | undefined {
-  return db.prepare('SELECT * FROM managed_tokens WHERE id = ?').get(id) as TokenRow | undefined;
-}
-
-export function listManagedTokens(db: DB, f: TokenFilters): { items: TokenRow[]; total: number } {
-  const conditions: string[] = [];
-  const params: unknown[] = [];
-  if (f.accountId) { conditions.push('account_id = ?'); params.push(f.accountId); }
-  if (f.status && f.status !== 'all') {
-    if (f.status === 'expiring_soon') {
-      conditions.push("status = 'active' AND datetime(expires_at) <= datetime('now', '+7 days')");
-    } else {
-      conditions.push('status = ?');
-      params.push(f.status);
-    }
-  }
-  if (f.search) {
-    conditions.push('(name LIKE ? OR description LIKE ?)');
-    params.push(`%${f.search}%`, `%${f.search}%`);
-  }
-  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const total = (db.prepare(`SELECT COUNT(*) AS c FROM managed_tokens ${where}`).get(...params) as { c: number }).c;
-  const page = f.page ?? 1;
-  const limit = f.limit ?? 50;
-  const items = db.prepare(`SELECT * FROM managed_tokens ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`)
-    .all(...params, limit, (page - 1) * limit) as TokenRow[];
-  return { items, total };
-}
-
-export function updateManagedTokenStatus(db: DB, id: string, status: TokenStatus): void {
-  db.prepare('UPDATE managed_tokens SET status = ? WHERE id = ?').run(status, id);
-}
-
-/**
- * Record a regenerated IONOS token. Returns false, changing nothing, when the row is gone, revoked or cleaned up
- * by now: a regenerate must never bring such a token back to 'active'.
- */
-export function updateManagedTokenIonosId(db: DB, id: string, ionosTokenId: string, expiresAt: string): boolean {
-  return db.prepare(`UPDATE managed_tokens SET ionos_token_id = ?, expires_at = ?, status = 'active',
-    last_regenerated_at = datetime('now') WHERE id = ? AND status != 'revoked' AND cleaned_up_at IS NULL`)
-    .run(ionosTokenId, expiresAt, id).changes > 0;
-}
-
-export function deleteManagedToken(db: DB, id: string): void {
-  db.prepare('DELETE FROM managed_tokens WHERE id = ?').run(id);
-}
-
-/** Flip active tokens past their expiry to 'expired'. Returns how many changed. */
-export function markExpiredTokens(db: DB, accountId?: string): number {
-  const sql = `UPDATE managed_tokens SET status = 'expired'
-    WHERE status = 'active' AND datetime(expires_at) <= datetime('now')${accountId ? ' AND account_id = ?' : ''}`;
-  return (accountId ? db.prepare(sql).run(accountId) : db.prepare(sql).run()).changes;
-}
-
-export function getTokenStats(db: DB, accountId: string): { active: number; expiringSoon: number; expired: number; revoked: number; total: number } {
-  const count = (cond: string) =>
-    (db.prepare(`SELECT COUNT(*) AS c FROM managed_tokens WHERE account_id = ? ${cond}`).get(accountId) as { c: number }).c;
-  return {
-    active: count("AND status = 'active' AND datetime(expires_at) > datetime('now', '+7 days')"),
-    expiringSoon: count("AND status = 'active' AND datetime(expires_at) <= datetime('now', '+7 days') AND datetime(expires_at) > datetime('now')"),
-    expired: count("AND status = 'expired'"),
-    revoked: count("AND status = 'revoked'"),
-    total: count(''),
-  };
-}
-
-export function markTokenCleanedUp(db: DB, id: string): void {
-  db.prepare("UPDATE managed_tokens SET status = 'expired', cleaned_up_at = datetime('now') WHERE id = ?").run(id);
 }
 
 // ── Permission templates ──

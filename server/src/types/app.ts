@@ -42,44 +42,6 @@ export interface SharedResource {
   sharePrivilege: boolean;
 }
 
-// API response format for managed token
-export interface ManagedTokenResponse {
-  id: string;
-  accountId: string;
-  name: string;
-  description: string | null;
-  ionosTokenId: string | null;
-  ionosUserId: string;
-  ionosGroupId: string;
-  subUserEmail: string;
-  permissions: PermissionFlags;
-  sharedResources: SharedResource[];
-  templateId: string | null;
-  ttlSeconds: number;
-  createdAt: string;
-  expiresAt: string;
-  lastRegeneratedAt: string | null;
-  status: string;
-  cleanupOnDelete: boolean;
-  cleanedUpAt: string | null;
-}
-
-// Token creation request
-export interface CreateTokenRequest {
-  name: string;
-  description?: string;
-  permissions: PermissionFlags;
-  sharedResources?: SharedResource[];
-  ttlSeconds: number;
-  templateId?: string;
-  cleanupOnDelete?: boolean;
-}
-
-// Token creation result (includes the JWT shown once)
-export interface CreateTokenResult extends ManagedTokenResponse {
-  tokenValue: string;
-}
-
 export interface PermissionTemplateResponse {
   id: string;
   name: string;

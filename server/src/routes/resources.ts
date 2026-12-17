@@ -20,4 +20,9 @@ router.get('/datacenters', asyncHandler(async (req: Request, res: Response) => {
   });
 }));
 
+// Datacenters, Kubernetes clusters, IP blocks and snapshots; a type that fails to load is named in warnings
+router.get('/shareable', asyncHandler(async (req: Request, res: Response) => {
+  res.json({ success: true, data: await ionosCloud.listShareable(getAccountAdminToken(req.ws, req.account.id)) });
+}));
+
 export default router;

@@ -10,7 +10,7 @@ import { userRateLimit, userMutationRateLimit } from './middleware/rate-limit.js
 import { securityHeaders } from './middleware/security-headers.js';
 import { attachWorkspace } from './middleware/workspace.js';
 import dcdAccountRoutes from './routes/dcd-accounts.js';
-import tokenRoutes from './routes/tokens.js';
+import userRoutes from './routes/users.js';
 import templateRoutes from './routes/templates.js';
 import resourceRoutes from './routes/resources.js';
 import auditRoutes from './routes/audit.js';
@@ -45,7 +45,7 @@ export function createApp(): express.Express {
   app.use('/api', express.json({ limit: '1mb' }));
 
   app.use('/api/dcd-accounts', dcdAccountRoutes);
-  app.use('/api/tokens', tokenRoutes);
+  app.use('/api/users', userRoutes);
   app.use('/api/templates', templateRoutes);
   app.use('/api/resources', resourceRoutes);
   app.use('/api/audit', auditRoutes);

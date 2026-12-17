@@ -67,18 +67,12 @@ test('health is open and unchanged', async () => {
 });
 
 test("Bob cannot use Alice's account id", async () => {
-  const r = await call('/tokens', 'bob@ionos.com', { account: aliceAcc });
+  const r = await call('/users', 'bob@ionos.com', { account: aliceAcc });
   assert.equal(r.status, 404);
   assert.equal((await r.json()).error.code, 'ACCOUNT_NOT_FOUND');
-});
-
-// replaced in Task 12
-test.skip("Bob cannot read, regenerate, revoke or dismiss Alice's token", async () => {
-  assert.equal((await call('/tokens/alice-token', 'bob@ionos.com')).status, 404);
-  assert.equal((await call('/tokens/alice-token/regenerate', 'bob@ionos.com', { method: 'POST' })).status, 404);
-  assert.equal((await call('/tokens/alice-token', 'bob@ionos.com', { method: 'DELETE' })).status, 404);
-  assert.equal((await call('/tokens/alice-token/dismiss', 'bob@ionos.com', { method: 'DELETE' })).status, 404);
-  assert.equal(q.getManagedTokenById(alice.db, 'alice-token')!.status, 'active');
+  const one = await call('/users/alice-token', 'bob@ionos.com', { account: aliceAcc });
+  assert.equal(one.status, 404);
+  assert.equal((await one.json()).error.code, 'ACCOUNT_NOT_FOUND');
 });
 
 test('Bob sees no accounts, no audit, only built-in templates', async () => {
@@ -88,14 +82,13 @@ test('Bob sees no accounts, no audit, only built-in templates', async () => {
   assert.ok(templates.every((t: { isBuiltin: boolean }) => t.isBuiltin));
 });
 
-// replaced in Task 12
-test.skip('Alice sees her token through her account', async () => {
-  const body = await (await call('/tokens', 'alice@ionos.com', { account: aliceAcc })).json();
-  assert.deepEqual(body.data.map((t: { id: string }) => t.id), ['alice-token']);
+test('Alice sees her users through her account', async () => {
+  const body = await (await call('/users?status=active', 'alice@ionos.com', { account: aliceAcc })).json();
+  assert.deepEqual(body.data.items.map((u: { id: string }) => u.id), ['alice-token']);
 });
 
-test('token routes that need an account say so', async () => {
-  const r = await call('/tokens', 'alice@ionos.com');
+test('user routes that need an account say so', async () => {
+  const r = await call('/users', 'alice@ionos.com');
   assert.equal(r.status, 400);
   assert.equal((await r.json()).error.code, 'ACCOUNT_REQUIRED');
 });
@@ -109,7 +102,7 @@ test('add DCD account over HTTP, then list it', async () => {
   assert.equal(JSON.stringify(list).includes('token_enc'), false);
 });
 
-test('only the datacenters resource route exists', async () => {
+test('only the datacenters and shareable resource routes exist', async () => {
   for (const path of ['/resources/all', '/resources/..%2Fusers', '/resources/servers']) {
     const r = await call(path, 'alice@ionos.com', { account: aliceAcc });
     assert.equal(r.status, 404, path);
@@ -130,10 +123,9 @@ test('renaming a template to a name already in use is a 400, not a server error'
   assert.equal(same.status, 200); // keeping its own name is fine
 });
 
-// replaced in Task 12
-test.skip('timestamps reach the browser as UTC with a zone', async () => {
-  const token = (await (await call('/tokens/alice-token', 'alice@ionos.com')).json()).data;
-  assert.match(token.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/);
+test('timestamps reach the browser as UTC with a zone', async () => {
+  const user = (await (await call('/users/alice-token', 'alice@ionos.com', { account: aliceAcc })).json()).data;
+  assert.match(user.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/);
   const audit = (await (await call('/audit', 'alice@ionos.com')).json()).data;
   assert.ok(audit.length > 0 && audit.every((e: { createdAt: string }) => e.createdAt.endsWith('Z')));
   const accounts = (await (await call('/dcd-accounts', 'alice@ionos.com')).json()).data;
@@ -203,8 +195,7 @@ test('backup and restore endpoints are gone', async () => {
   assert.equal((await restore.json()).error.code, 'NOT_FOUND');
 });
 
-// replaced in Task 11
-test.skip('my key and my database download, and the database restores over HTTP (upload larger than the 1mb JSON limit)', async () => {
+test('my key and my database download, and the database restores over HTTP (upload larger than the 1mb JSON limit)', async () => {
   const key = await call('/backup/key', 'alice@ionos.com');
   assert.equal(key.status, 200);
   assert.match(key.headers.get('content-disposition') ?? '', /tokenmanager-my-key\.key/);
@@ -226,53 +217,7 @@ test.skip('my key and my database download, and the database restores over HTTP 
 
   const other = await call('/backup/restore', 'bob@ionos.com', { method: 'POST', body: JSON.stringify({ db: bytes.toString('base64'), key: keyHex }) });
   assert.equal(other.status, 403);
-  assert.equal((await call('/tokens/alice-token', 'alice@ionos.com')).status, 200);
-});
-
-// replaced in Task 12
-test.skip('dismiss refuses an expired token whose IONOS user still exists', async () => {
-  q.insertManagedToken(alice.db, {
-    id: 'exp-live-user', account_id: aliceAcc, name: 'exp', description: null, ionos_token_id: 't2', ionos_user_id: 'u2',
-    ionos_group_id: 'g2', sub_user_email: 'e2@c1000.tokenmanager.internal', sub_user_password_enc: encryptWith(alice.key, 'pw'),
-    permissions: '{}', shared_resources: '[]', template_id: null, ttl_seconds: 60,
-    expires_at: new Date(Date.now() - 1000).toISOString(), status: 'expired', cleanup_on_delete: 1,
-  });
-  const r = await call('/tokens/exp-live-user/dismiss', 'alice@ionos.com', { method: 'DELETE' });
-  assert.equal(r.status, 400);
-  const body = await r.json();
-  assert.equal(body.error.code, 'VALIDATION_ERROR');
-  assert.equal(body.error.message, 'Revoke it first (this removes its IONOS user)');
-  assert.ok(q.getManagedTokenById(alice.db, 'exp-live-user'));
-});
-
-// replaced in Task 12
-test.skip('dismiss removes a revoked token', async () => {
-  q.insertManagedToken(alice.db, {
-    id: 'revoked-one', account_id: aliceAcc, name: 'rev', description: null, ionos_token_id: null, ionos_user_id: 'u3',
-    ionos_group_id: 'g3', sub_user_email: 'e3@c1000.tokenmanager.internal', sub_user_password_enc: encryptWith(alice.key, 'pw'),
-    permissions: '{}', shared_resources: '[]', template_id: null, ttl_seconds: 60,
-    expires_at: new Date(Date.now() + 1000).toISOString(), status: 'revoked', cleanup_on_delete: 1,
-  });
-  const r = await call('/tokens/revoked-one/dismiss', 'alice@ionos.com', { method: 'DELETE' });
-  assert.equal(r.status, 200);
-  assert.equal(q.getManagedTokenById(alice.db, 'revoked-one'), undefined);
-});
-
-// replaced in Task 12
-test.skip('bulk-delete by ids ignores tokens of another account in the same workspace', async () => {
-  const otherAcc = addTestAccount(alice, 3000);
-  q.insertManagedToken(alice.db, {
-    id: 'other-acc-token', account_id: otherAcc, name: 'other', description: null, ionos_token_id: 't4', ionos_user_id: 'other-user',
-    ionos_group_id: 'other-group', sub_user_email: 'e4@c3000.tokenmanager.internal', sub_user_password_enc: encryptWith(alice.key, 'pw'),
-    permissions: '{}', shared_resources: '[]', template_id: null, ttl_seconds: 60,
-    expires_at: new Date(Date.now() + 3600_000).toISOString(), status: 'active', cleanup_on_delete: 1,
-  });
-  const before = calls.length;
-  const r = await call('/tokens/bulk-delete', 'alice@ionos.com', { method: 'POST', account: aliceAcc, body: JSON.stringify({ ids: ['other-acc-token'] }) });
-  assert.equal(r.status, 200);
-  assert.deepEqual((await r.json()).data, { deleted: 0, errors: [] });
-  assert.equal(q.getManagedTokenById(alice.db, 'other-acc-token')!.status, 'active');
-  assert.ok(!calls.slice(before).some((c) => c.includes('other-user')));
+  assert.equal((await call('/users/alice-token', 'alice@ionos.com', { account: aliceAcc })).status, 200);
 });
 
 async function downloadBackup(user: string): Promise<string> {
@@ -281,26 +226,23 @@ async function downloadBackup(user: string): Promise<string> {
   return JSON.stringify({ db: db.toString('base64'), key });
 }
 
-// replaced in Task 11
-test.skip('restore is refused with 409 while a newer token still has a live IONOS user', async () => {
+test('restore is refused with 409 while a newer user still exists in IONOS', async () => {
   const backup = await downloadBackup('alice@ionos.com');
-  q.insertManagedToken(alice.db, {
-    id: 'after-backup', account_id: aliceAcc, name: 'made-later', description: null, ionos_token_id: 't5', ionos_user_id: 'u5',
-    ionos_group_id: 'g5', sub_user_email: 'e5@c1000.tokenmanager.internal', sub_user_password_enc: encryptWith(alice.key, 'pw'),
-    permissions: '{}', shared_resources: '[]', template_id: null, ttl_seconds: 60,
-    expires_at: new Date(Date.now() + 3600_000).toISOString(), status: 'active', cleanup_on_delete: 1,
+  users.insertUser(alice.db, {
+    id: 'after-backup', account_id: aliceAcc, name: 'made-later', description: null, ionos_user_id: 'u5', ionos_group_id: 'g5',
+    email: 'e5@c1000.tokenmanager.internal', password_enc: encryptWith(alice.key, 'pw'), permissions: '{}', shared_resources: '[]',
+    preset_id: null, origin: 'created', delete_mode: 'delete_in_ionos', auto_cleanup: 1, status: 'active',
   });
   const r = await call('/backup/restore', 'alice@ionos.com', { method: 'POST', body: backup });
   assert.equal(r.status, 409);
   const body = await r.json();
   assert.equal(body.success, false);
   assert.equal(body.error.code, 'RESTORE_WOULD_ORPHAN');
-  assert.deepEqual(body.error.details.tokens, [{ id: 'after-backup', name: 'made-later' }]);
-  assert.equal((await call('/tokens/after-backup', 'alice@ionos.com')).status, 200); // nothing changed
+  assert.deepEqual(body.error.details.users, [{ id: 'after-backup', name: 'made-later' }]);
+  assert.equal((await call('/users/after-backup', 'alice@ionos.com', { account: aliceAcc })).status, 200); // nothing changed
 });
 
-// replaced in Task 11
-test.skip('a user with no DCD account can restore their backup (fresh copy of the app)', async () => {
+test('a user with no DCD account can restore their backup (fresh copy of the app)', async () => {
   const erin = openWorkspace('erin@ionos.com');
   const acc = addTestAccount(erin, 2500);
   const backup = await downloadBackup('erin@ionos.com');
@@ -350,7 +292,7 @@ test('malformed JSON and oversized bodies still get their own 4xx answers', asyn
 });
 
 test('a badly encoded URL is a 400, not a server error', async () => {
-  const r = await call('/tokens/%E0%A4%A', 'alice@ionos.com');
+  const r = await call('/users/%E0%A4%A', 'alice@ionos.com', { account: aliceAcc });
   assert.equal(r.status, 400);
   assert.equal((await r.json()).error.code, 'BAD_REQUEST');
 });
@@ -371,10 +313,9 @@ test('a request body is not read before sign-in', async () => {
   assert.equal(r.status, 401); // refused for identity, not parsed (which would answer 400)
 });
 
-// replaced in Task 12
-test.skip('finished requests release the workspace, so an idle one can close (keep this test last)', async () => {
-  assert.equal((await call('/tokens', 'alice@ionos.com', { account: aliceAcc })).status, 200); // sync route
-  assert.equal((await call('/tokens/nope/regenerate', 'alice@ionos.com', { method: 'POST' })).status, 404); // async route, failing
+test('finished requests release the workspace, so an idle one can close (keep this test last)', async () => {
+  assert.equal((await call('/users', 'alice@ionos.com', { account: aliceAcc })).status, 200); // sync route
+  assert.equal((await call('/users/nope/sync', 'alice@ionos.com', { method: 'POST', account: aliceAcc })).status, 404); // async route, failing
   closeIdleWorkspaces(Date.now() + IDLE_CLOSE_MS + 1000);
   assert.equal(isWorkspaceOpen('alice@ionos.com'), false);
 });
