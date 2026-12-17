@@ -139,10 +139,10 @@ export interface UpdateUserMetaRequest {
 
 /** One difference between the DB and IONOS found by the sync check. */
 export interface DriftItem {
-  /** Stable, e.g. 'rights' | 'share:<resId>' | 'token:<kid>' | 'key:<akid>' | 'group-name' | 'user-missing' | 'group-missing' | 'membership'. */
+  /** Stable, e.g. 'rights' | 'share:<resId>' | 'token:<kid>' | 'key:<akid>' | 'group-name' | 'user-missing' | 'group-missing' | 'membership' | 'password'. */
   id: string;
   kind: 'user-missing' | 'group-missing' | 'not-in-group' | 'rights' | 'share-missing' | 'share-extra' | 'share-flags'
-    | 'token-missing' | 'token-unknown' | 'key-missing' | 'key-unknown' | 'key-active' | 'group-name';
+    | 'token-missing' | 'token-unknown' | 'key-missing' | 'key-unknown' | 'key-active' | 'group-name' | 'password';
   message: string;
   canAccept: boolean;
   canReapply: boolean;

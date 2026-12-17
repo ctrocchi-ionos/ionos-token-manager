@@ -159,7 +159,7 @@ function normalizeShares(shares: SharedResource[], presetId: string | null | und
   });
 }
 
-function parseJson<T>(text: string | null, fallback: T): T {
+export function parseJson<T>(text: string | null, fallback: T): T {
   if (!text) return fallback;
   try {
     return JSON.parse(text) as T;
@@ -479,61 +479,63 @@ export async function assertSoleMember(adminToken: string, user: UserRow): Promi
 }
 
 export function updateUserAccess(ws: Workspace, userId: string, req: UpdateUserAccessRequest): Promise<UserResponse> {
-  return withKeyLock(userLockKey(ws, userId), async () => {
-    const user = mustGetActiveUser(ws, userId);
-    const rights = req.permissions !== undefined ? toGroupRights(req.permissions) : undefined;
-    const wanted = req.sharedResources !== undefined ? normalizeShares(req.sharedResources, user.preset_id) : undefined;
-    const adminToken = adminTokenFor(ws, user);
-    await assertSoleMember(adminToken, user);
-    const gid = user.ionos_group_id;
-    const done = { rights: false, added: 0, changed: 0, removed: 0 };
+  return withKeyLock(userLockKey(ws, userId), () => updateUserAccessLocked(ws, mustGetActiveUser(ws, userId), req));
+}
 
-    try {
-      if (rights) {
-        const group = await ionosCloud.getGroup(adminToken, gid);
-        await ionosCloud.updateGroup(adminToken, gid, group.properties.name, rights);
-        uq.updateUser(ws.db, user.id, { permissions: JSON.stringify(rights) });
-        done.rights = true;
-      }
-      if (wanted) {
-        const live = new Map((await ionosCloud.listGroupShares(adminToken, gid)).map((s) => [s.resourceId, s]));
-        for (const s of wanted) {
-          const cur = live.get(s.resourceId);
-          if (!cur) {
-            await ionosCloud.shareResourceWithGroup(adminToken, gid, s.resourceId, s.editPrivilege, s.sharePrivilege);
-            done.added++;
-          } else if (cur.editPrivilege !== s.editPrivilege || cur.sharePrivilege !== s.sharePrivilege) {
-            await ionosCloud.updateShare(adminToken, gid, s.resourceId, s.editPrivilege, s.sharePrivilege);
-            done.changed++;
-          }
-        }
-        const keep = new Set(wanted.map((s) => s.resourceId));
-        for (const resourceId of live.keys()) {
-          if (keep.has(resourceId)) continue;
-          try {
-            await ionosCloud.unshareResource(adminToken, gid, resourceId);
-          } catch (err) {
-            if (!isNotFound(err)) throw err;
-          }
-          done.removed++;
-        }
-        uq.updateUser(ws.db, user.id, { shared_resources: JSON.stringify(wanted) });
-      }
-    } catch (err) {
-      const message = errMsg(err);
-      q.insertAuditLog(ws.db, {
-        action: 'user.update_access', accountId: user.account_id, entityType: 'user', entityId: user.id,
-        details: done, success: false, errorMessage: message,
-      });
-      throw new AppError(`Could not finish the change in IONOS: ${message}. Run a sync check to see what changed.`, 'UPDATE_INCOMPLETE', 502, done);
+/** The body of updateUserAccess; the caller must hold the user lock and pass a row read under it. */
+export async function updateUserAccessLocked(ws: Workspace, user: UserRow, req: UpdateUserAccessRequest): Promise<UserResponse> {
+  const rights = req.permissions !== undefined ? toGroupRights(req.permissions) : undefined;
+  const wanted = req.sharedResources !== undefined ? normalizeShares(req.sharedResources, user.preset_id) : undefined;
+  const adminToken = adminTokenFor(ws, user);
+  await assertSoleMember(adminToken, user);
+  const gid = user.ionos_group_id;
+  const done = { rights: false, added: 0, changed: 0, removed: 0 };
+
+  try {
+    if (rights) {
+      const group = await ionosCloud.getGroup(adminToken, gid);
+      await ionosCloud.updateGroup(adminToken, gid, group.properties.name, rights);
+      uq.updateUser(ws.db, user.id, { permissions: JSON.stringify(rights) });
+      done.rights = true;
     }
-
+    if (wanted) {
+      const live = new Map((await ionosCloud.listGroupShares(adminToken, gid)).map((s) => [s.resourceId, s]));
+      for (const s of wanted) {
+        const cur = live.get(s.resourceId);
+        if (!cur) {
+          await ionosCloud.shareResourceWithGroup(adminToken, gid, s.resourceId, s.editPrivilege, s.sharePrivilege);
+          done.added++;
+        } else if (cur.editPrivilege !== s.editPrivilege || cur.sharePrivilege !== s.sharePrivilege) {
+          await ionosCloud.updateShare(adminToken, gid, s.resourceId, s.editPrivilege, s.sharePrivilege);
+          done.changed++;
+        }
+      }
+      const keep = new Set(wanted.map((s) => s.resourceId));
+      for (const resourceId of live.keys()) {
+        if (keep.has(resourceId)) continue;
+        try {
+          await ionosCloud.unshareResource(adminToken, gid, resourceId);
+        } catch (err) {
+          if (!isNotFound(err)) throw err;
+        }
+        done.removed++;
+      }
+      uq.updateUser(ws.db, user.id, { shared_resources: JSON.stringify(wanted) });
+    }
+  } catch (err) {
+    const message = errMsg(err);
     q.insertAuditLog(ws.db, {
       action: 'user.update_access', accountId: user.account_id, entityType: 'user', entityId: user.id,
-      details: { ...done, ...(rights ? { permissions: rights } : {}) },
+      details: done, success: false, errorMessage: message,
     });
-    return userToResponse(ws, mustGetUser(ws, user.id));
+    throw new AppError(`Could not finish the change in IONOS: ${message}. Run a sync check to see what changed.`, 'UPDATE_INCOMPLETE', 502, done);
+  }
+
+  q.insertAuditLog(ws.db, {
+    action: 'user.update_access', accountId: user.account_id, entityType: 'user', entityId: user.id,
+    details: { ...done, ...(rights ? { permissions: rights } : {}) },
   });
+  return userToResponse(ws, mustGetUser(ws, user.id));
 }
 
 /** New `tm-` group with the stored rights and shares; the user moves to it. The old group is left as it is. */
