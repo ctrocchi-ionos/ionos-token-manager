@@ -7,7 +7,7 @@ interface ApiResponse<T> {
   pagination?: { total: number; page: number; limit: number };
 }
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     message: string,
     public code: string,

@@ -7,7 +7,7 @@ interface ResourceBrowserProps {
   onChange: (value: SharedResource[]) => void;
 }
 
-/** Pick the datacenters of the selected DCD account to share with a new token. */
+/** Pick the datacenters of the selected DCD account to share with a user. */
 export default function ResourceBrowser({ value, onChange }: ResourceBrowserProps) {
   const { data, isLoading, error } = useQuery({
     queryKey: ['datacenters'],
@@ -79,7 +79,7 @@ export default function ResourceBrowser({ value, onChange }: ResourceBrowserProp
   return (
     <div className="space-y-3">
       <p className="text-sm text-gray-500">
-        Select datacenters to share with this token. If none selected, the token has service-level permissions only (no access to specific datacenters).
+        Select the datacenters to share with this user. With none selected, the user has only the rights above.
       </p>
 
       <div className="space-y-2">
