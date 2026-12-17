@@ -225,13 +225,22 @@ export async function listS3Keys(adminToken: string, userId: string): Promise<Ar
   return (resp.data.items ?? []).map((k) => ({ id: k.id, active: k.properties?.active === true }));
 }
 
+/** Thrown when IONOS created a key but returned no secret: carries the key id so the caller can delete it. */
+export class S3KeyIncompleteError extends Error {
+  constructor(public readonly keyId: string) {
+    super('Unexpected S3 key response from IONOS (no secret key)');
+    this.name = 'S3KeyIncompleteError';
+  }
+}
+
 /** The secret key is only returned here, once. */
 export async function createS3Key(adminToken: string, userId: string): Promise<{ id: string; secretKey: string }> {
   const client = createClient(adminToken);
   const resp = await client.post(`/um/users/${userId}/s3keys`);
   await waitForCompletion(resp, adminToken);
   const secretKey = resp.data?.properties?.secretKey;
-  if (!resp.data?.id || !secretKey) throw new Error('Unexpected S3 key response from IONOS');
+  if (!resp.data?.id) throw new Error('Unexpected S3 key response from IONOS');
+  if (!secretKey) throw new S3KeyIncompleteError(resp.data.id);
   return { id: resp.data.id, secretKey };
 }
 

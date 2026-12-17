@@ -132,3 +132,10 @@ describe('listTokensAsUser', () => {
     assert.deepEqual(calls, ['GET /tokens']);
   });
 });
+
+describe('createS3Key without secret', () => {
+  it('throws S3KeyIncompleteError carrying the created key id', async () => {
+    mockIonos(() => ({ status: 200, data: { id: 'K9', properties: {} } }));
+    await assert.rejects(cloud.createS3Key(T, 'U1'), (e: any) => e instanceof cloud.S3KeyIncompleteError && e.keyId === 'K9');
+  });
+});
