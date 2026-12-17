@@ -111,6 +111,8 @@ const MIGRATIONS: Record<number, Step[]> = {
       for (const row of db.prepare('SELECT * FROM managed_tokens').all() as TokenRow[]) importV1TokenRow(db, row);
     },
     `DROP TABLE managed_tokens`,
+    // A migrated user must not point at a template that is about to be deleted
+    `UPDATE managed_users SET preset_id = NULL WHERE preset_id IN (SELECT id FROM permission_templates WHERE is_builtin = 1)`,
     // The old built-in templates are replaced by presets defined in code; custom templates stay
     `DELETE FROM permission_templates WHERE is_builtin = 1`,
   ],

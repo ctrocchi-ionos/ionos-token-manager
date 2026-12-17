@@ -252,3 +252,28 @@ test('user queries: list filters, credentials, stats, expiry, access holders', (
   assert.equal(u.countUsersHoldingIonosAccess(d, 'A'), 2);
   assert.deepEqual(u.listUsersHoldingIonosAccess(d).map((x) => x.id).sort(), ['u1', 'u2', 'u4']);
 });
+
+test('migration clears preset_id that pointed at a deleted built-in template, keeps custom ones', () => {
+  const email = 'preset-v1@ionos.com';
+  const pdir = join(reg.workspacesRoot(), reg.workspaceIdFor(email));
+  mkdirSync(pdir, { recursive: true, mode: 0o700 });
+  const raw = new Database(join(pdir, 'workspace.db'));
+  for (const sql of V1_SQL) raw.exec(sql);
+  raw.prepare('INSERT INTO schema_version (version) VALUES (1)').run();
+  raw.prepare("INSERT INTO workspace_meta (key, value) VALUES ('owner_email', ?)").run(email);
+  raw.prepare("INSERT INTO dcd_accounts (id, label, contract_number) VALUES ('acc', 'Main', 32000000)").run();
+  raw.prepare("INSERT INTO permission_templates (id, name, permissions, is_builtin) VALUES ('bt', 'S3 Only', '{}', 1)").run();
+  raw.prepare("INSERT INTO permission_templates (id, name, permissions, is_builtin) VALUES ('ct', 'My custom', '{}', 0)").run();
+  const ins = raw.prepare(`INSERT INTO managed_tokens (id, account_id, name, ionos_user_id, ionos_group_id, sub_user_email,
+    sub_user_password_enc, permissions, template_id, ttl_seconds, expires_at) VALUES (?, 'acc', ?, 'u', 'g', ?, 'p', '{}', ?, 60, ?)`);
+  ins.run('t-builtin', 'n1', 'tkn-1@c32000000.tokenmanager.internal', 'bt', FUTURE);
+  ins.run('t-custom', 'n2', 'tkn-2@c32000000.tokenmanager.internal', 'ct', FUTURE);
+  ins.run('t-none', 'n3', 'tkn-3@c32000000.tokenmanager.internal', null, FUTURE);
+  raw.close();
+
+  const w = reg.openWorkspace(email);
+  assert.equal(u.getUser(w.db, 't-builtin')!.preset_id, null);
+  assert.equal(u.getUser(w.db, 't-custom')!.preset_id, 'ct');
+  assert.equal(u.getUser(w.db, 't-none')!.preset_id, null);
+  assert.equal(w.db.prepare("SELECT 1 FROM permission_templates WHERE id = 'bt'").get(), undefined);
+});

@@ -4,9 +4,11 @@ import * as q from '../workspace/queries.js';
 import { ValidationError, NotFoundError } from '../middleware/error-handler.js';
 import { isoUtc } from '../lib/time.js';
 import type { TemplateRow } from '../workspace/types.js';
+import { PRESETS, getPreset, type Preset } from '../services/presets.js';
 import type { PermissionTemplateResponse } from '../types/app.js';
 
 const router = Router();
+const PRESET_DATE = '2026-12-17T00:00:00.000Z';
 
 function templateToResponse(t: TemplateRow): PermissionTemplateResponse {
   return {
@@ -16,8 +18,27 @@ function templateToResponse(t: TemplateRow): PermissionTemplateResponse {
     permissions: JSON.parse(t.permissions),
     sharedResourceTypes: JSON.parse(t.shared_resource_types),
     isBuiltin: t.is_builtin === 1,
+    viewOnlyShares: false,
+    allowShares: true,
+    credentials: { dcdToken: true, s3Key: false },
     createdAt: isoUtc(t.created_at),
     updatedAt: isoUtc(t.updated_at),
+  };
+}
+
+function presetToResponse(p: Preset): PermissionTemplateResponse {
+  return {
+    id: p.id,
+    name: p.name,
+    description: p.description,
+    permissions: p.permissions,
+    sharedResourceTypes: [],
+    isBuiltin: true,
+    viewOnlyShares: p.viewOnlyShares,
+    allowShares: p.allowShares,
+    credentials: p.credentials,
+    createdAt: PRESET_DATE,
+    updatedAt: PRESET_DATE,
   };
 }
 
@@ -29,6 +50,7 @@ const createTemplateSchema = z.object({
 });
 
 function mustGetCustom(req: Request, id: string): TemplateRow {
+  if (getPreset(id)) throw new ValidationError('Built-in presets cannot be changed');
   const t = q.getPermissionTemplateById(req.ws.db, id);
   if (!t) throw new NotFoundError('Template', id);
   if (t.is_builtin) throw new ValidationError('Built-in templates cannot be changed');
@@ -36,7 +58,7 @@ function mustGetCustom(req: Request, id: string): TemplateRow {
 }
 
 router.get('/', (req: Request, res: Response) => {
-  res.json({ success: true, data: q.listPermissionTemplates(req.ws.db).map(templateToResponse) });
+  res.json({ success: true, data: [...PRESETS.map(presetToResponse), ...q.listPermissionTemplates(req.ws.db).map(templateToResponse)] });
 });
 
 router.post('/', (req: Request, res: Response) => {

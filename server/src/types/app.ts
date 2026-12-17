@@ -84,6 +84,9 @@ export interface PermissionTemplateResponse {
   permissions: PermissionFlags;
   sharedResourceTypes: string[];
   isBuiltin: boolean;
+  viewOnlyShares: boolean;
+  allowShares: boolean;
+  credentials: { dcdToken: boolean; s3Key: boolean };
   createdAt: string;
   updatedAt: string;
 }
