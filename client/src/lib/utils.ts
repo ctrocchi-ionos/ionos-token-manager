@@ -71,3 +71,18 @@ export const TTL_PRESETS = [
   { label: '90 days', value: 7776000 },
   { label: '365 days', value: 31536000 },
 ];
+
+/** Expiry highlight: red within 7 days (or past), amber within 30 days, none otherwise. */
+export function expiryTone(expiresAt: string | null | undefined): 'red' | 'amber' | 'none' {
+  if (!expiresAt) return 'none';
+  const t = new Date(expiresAt).getTime();
+  if (isNaN(t)) return 'none';
+  const days = (t - Date.now()) / 86_400_000;
+  if (days <= 7) return 'red';
+  if (days <= 30) return 'amber';
+  return 'none';
+}
+
+export function expiryToneClass(tone: 'red' | 'amber' | 'none'): string {
+  return tone === 'red' ? 'text-red-700 bg-red-50' : tone === 'amber' ? 'text-amber-700 bg-amber-50' : 'text-gray-600';
+}

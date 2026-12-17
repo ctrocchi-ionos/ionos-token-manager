@@ -68,7 +68,7 @@ export default function RestoreBackup({ title = 'Restore' }: { title?: string })
       <ConfirmDialog
         open={confirm}
         title="Replace your data with this backup?"
-        message="Your current DCD accounts, tokens, custom templates and history in this app are replaced by the backup. Other users are not affected. If you created tokens after this backup and they are still active in IONOS, the restore is refused until you revoke them."
+        message="Your current DCD accounts, users, custom presets and history in this app are replaced by the backup. Other users are not affected. If you created users after this backup and they still exist in IONOS, the restore is refused until you delete them."
         confirmLabel="Restore"
         confirmVariant="danger"
         onConfirm={() => { setConfirm(false); restore(); }}

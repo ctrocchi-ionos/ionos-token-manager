@@ -5,7 +5,6 @@ import { useAccounts } from '@/lib/account-context';
 import { cn } from '@/lib/utils';
 import {
   LayoutDashboard,
-  Plus,
   FileKey2,
   ScrollText,
   Settings,
@@ -13,14 +12,15 @@ import {
   AlertTriangle,
   Users,
   CircleUser,
+  Building2,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/tokens/new', label: 'Create Token', icon: Plus },
-  { to: '/templates', label: 'Templates', icon: FileKey2 },
-  { to: '/audit', label: 'Audit Log', icon: ScrollText },
-  { to: '/account', label: 'IONOS Users', icon: Users },
+  { to: '/users', label: 'Users', icon: Users },
+  { to: '/account', label: 'Account', icon: Building2 },
+  { to: '/templates', label: 'Presets', icon: FileKey2 },
+  { to: '/audit', label: 'Audit', icon: ScrollText },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -44,7 +44,7 @@ export default function Layout() {
             <Shield className="w-6 h-6 text-blue-400" />
             <div>
               <h1 className="font-bold text-sm">IONOS Token Manager</h1>
-              <p className="text-xs text-gray-400">Scoped API tokens</p>
+              <p className="text-xs text-gray-400">Users, tokens and S3 keys</p>
             </div>
           </div>
           <label className="block mt-3 text-[11px] uppercase tracking-wide text-gray-400">DCD account</label>

@@ -93,28 +93,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<ApiRespo
   return json;
 }
 
-// ── Tokens ──
-
-export interface ManagedToken {
-  id: string;
-  accountId: string;
-  name: string;
-  description: string | null;
-  ionosTokenId: string | null;
-  ionosUserId: string;
-  ionosGroupId: string;
-  subUserEmail: string;
-  permissions: Record<string, boolean>;
-  sharedResources: SharedResource[];
-  templateId: string | null;
-  ttlSeconds: number;
-  createdAt: string;
-  expiresAt: string;
-  lastRegeneratedAt: string | null;
-  status: string;
-  cleanupOnDelete: boolean;
-  cleanedUpAt: string | null;
-}
+// ── Users ──
 
 export interface SharedResource {
   resourceId: string;
@@ -124,77 +103,204 @@ export interface SharedResource {
   sharePrivilege: boolean;
 }
 
-export interface CreateTokenPayload {
+export type Rights = Record<string, boolean>;
+export type UserStatus = 'active' | 'deleted' | 'error';
+export type DeleteMode = 'delete_in_ionos' | 'keep_in_ionos';
+export type CredentialKind = 'dcd_token' | 's3_key';
+export type CredentialStatus = 'active' | 'paused' | 'revoked' | 'expired';
+
+export interface DriftItem {
+  id: string;
+  kind: 'user-missing' | 'group-missing' | 'not-in-group' | 'rights' | 'share-missing' | 'share-extra' | 'share-flags'
+    | 'token-missing' | 'token-unknown' | 'key-missing' | 'key-unknown' | 'key-active' | 'group-name' | 'password';
+  message: string;
+  canAccept: boolean;
+  canReapply: boolean;
+}
+
+export interface Credential {
+  id: string;
+  kind: CredentialKind;
+  label: string;
+  /** S3: the full access key; DCD token: its kid. */
+  ionosRef: string;
+  expiresAt: string | null;
+  status: CredentialStatus;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface ManagedUser {
+  id: string;
+  accountId: string;
+  name: string;
+  description: string | null;
+  email: string;
+  ionosUserId: string;
+  ionosGroupId: string;
+  permissions: Rights;
+  sharedResources: SharedResource[];
+  presetId: string | null;
+  origin: string;
+  deleteMode: DeleteMode;
+  autoCleanup: boolean;
+  status: UserStatus;
+  createdAt: string;
+  deletedAt: string | null;
+  hasPassword: boolean;
+  lastSyncAt: string | null;
+  drift: DriftItem[];
+  credentials: Credential[];
+}
+
+/** One row of the list: the user without its drift items, plus their count. */
+export type ManagedUserRow = Omit<ManagedUser, 'drift'> & { driftCount: number };
+
+export type ManagedUserDetail = ManagedUser & { syncStale: boolean };
+
+export interface UserStats {
+  users: number;
+  tokensActive: number;
+  tokensExpiring30: number;
+  tokensExpiring7: number;
+  s3Active: number;
+  s3Paused: number;
+  drift: number;
+}
+
+export interface CreateUserPayload {
   name: string;
   description?: string;
-  permissions: Record<string, boolean>;
+  presetId?: string;
+  permissions: Rights;
+  sharedResources: SharedResource[];
+  dcdToken?: { label: string; ttlSeconds: number };
+  s3Key?: { label: string };
+  deleteMode?: DeleteMode;
+  autoCleanup?: boolean;
+}
+
+export interface UpdateUserPayload {
+  name?: string;
+  description?: string | null;
+  deleteMode?: DeleteMode;
+  autoCleanup?: boolean;
+  permissions?: Rights;
   sharedResources?: SharedResource[];
-  ttlSeconds: number;
-  templateId?: string;
-  cleanupOnDelete?: boolean;
 }
 
-export interface TokenStats {
-  active: number;
-  expiringSoon: number;
-  expired: number;
-  revoked: number;
-  total: number;
+/** Secrets are shown once, here, and never stored. */
+export interface CreateUserResult {
+  user: ManagedUser;
+  secrets: { dcdToken?: string; s3AccessKey?: string; s3SecretKey?: string };
 }
 
-export async function listTokens(params?: {
-  status?: string;
+export interface DeletePreview {
+  bucketCheck: { verified: boolean; buckets: Array<{ name: string; endpoint: string }>; reason?: string };
+  groupWillBeDeleted: boolean;
+  tokens: number;
+  s3Keys: number;
+  needsPhrase: boolean;
+}
+
+export interface ShareableResource {
+  id: string;
+  type: string;
+  name: string;
+  location?: string;
+}
+
+export async function listUsers(params?: {
+  status?: 'active' | 'deleted' | 'error' | 'all';
   search?: string;
+  drift?: boolean;
+  expiring?: number;
   page?: number;
   limit?: number;
 }) {
   const qs = new URLSearchParams();
   if (params?.status) qs.set('status', params.status);
   if (params?.search) qs.set('search', params.search);
+  if (params?.drift) qs.set('drift', 'true');
+  if (params?.expiring !== undefined) qs.set('expiring', String(params.expiring));
   if (params?.page) qs.set('page', String(params.page));
   if (params?.limit) qs.set('limit', String(params.limit));
   const qstr = qs.toString();
-  return request<ManagedToken[]>(`/tokens${qstr ? `?${qstr}` : ''}`);
+  return request<{ items: ManagedUserRow[]; total: number }>(`/users${qstr ? `?${qstr}` : ''}`);
 }
 
-export async function getToken(id: string) {
-  return request<ManagedToken>(`/tokens/${id}`);
+export async function getUserStats() {
+  return request<UserStats>('/users/stats');
 }
 
-export async function getTokenStats() {
-  return request<TokenStats>('/tokens/stats');
+export async function getUser(id: string) {
+  return request<ManagedUserDetail>(`/users/${id}`);
 }
 
-export async function createToken(payload: CreateTokenPayload) {
-  return request<ManagedToken & { tokenValue: string }>('/tokens', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+export async function createUser(payload: CreateUserPayload) {
+  return request<CreateUserResult>('/users', { method: 'POST', body: JSON.stringify(payload) });
 }
 
-export async function regenerateToken(id: string) {
-  return request<{ tokenValue: string; expiresAt: string }>(`/tokens/${id}/regenerate`, {
-    method: 'POST',
-  });
+export async function updateUser(id: string, payload: UpdateUserPayload) {
+  return request<ManagedUser>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) });
 }
 
-export async function revokeToken(id: string) {
-  return request<{ message: string }>(`/tokens/${id}`, { method: 'DELETE' });
+export async function giveOwnGroup(id: string) {
+  return request<ManagedUser>(`/users/${id}/own-group`, { method: 'POST' });
 }
 
-export async function dismissToken(id: string) {
-  return request<{ message: string }>(`/tokens/${id}/dismiss`, { method: 'DELETE' });
+export async function addUserToken(id: string, payload: { label: string; ttlSeconds: number }) {
+  return request<{ user: ManagedUser; secrets: { dcdToken: string } }>(`/users/${id}/tokens`, { method: 'POST', body: JSON.stringify(payload) });
 }
 
-/** Revoke every expired token of the selected account. */
-export async function deleteExpiredTokens() {
-  return request<{ deleted: number; errors: string[] }>('/tokens/bulk-delete', {
-    method: 'POST',
-    body: JSON.stringify({ criteria: 'expired' }),
-  });
+export async function removeUserToken(id: string, credId: string) {
+  return request<{ message: string }>(`/users/${id}/tokens/${credId}`, { method: 'DELETE' });
 }
 
-// ── Templates ──
+export async function addS3Key(id: string, payload: { label: string }) {
+  return request<{ user: ManagedUser; secrets: { s3AccessKey: string; s3SecretKey: string } }>(`/users/${id}/s3keys`, { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function setS3KeyPaused(id: string, credId: string, paused: boolean) {
+  return request<ManagedUser>(`/users/${id}/s3keys/${credId}`, { method: 'PATCH', body: JSON.stringify({ paused }) });
+}
+
+export async function removeS3Key(id: string, credId: string) {
+  return request<{ message: string }>(`/users/${id}/s3keys/${credId}`, { method: 'DELETE' });
+}
+
+export async function getDeletePreview(id: string) {
+  return request<DeletePreview>(`/users/${id}/delete-preview`);
+}
+
+export async function deleteUser(id: string, payload: { mode: 'stop_managing' | 'delete_in_ionos'; phrase?: string }) {
+  return request<{ message: string }>(`/users/${id}`, { method: 'DELETE', body: JSON.stringify(payload) });
+}
+
+/** Sync check of one user (talks to IONOS). */
+export async function syncUser(id: string) {
+  return request<ManagedUserDetail>(`/users/${id}/sync`, { method: 'POST' });
+}
+
+export async function resolveDrift(id: string, driftId: string, action: 'accept' | 'reapply') {
+  return request<ManagedUserDetail>(`/users/${id}/sync/resolve`, { method: 'POST', body: JSON.stringify({ driftId, action }) });
+}
+
+/** Sync check of every active user of the account. */
+export async function syncAllUsers() {
+  return request<{ checked: number; withDrift: number }>('/users/sync-all', { method: 'POST' });
+}
+
+/** Adopt an existing IONOS user of the account. */
+export async function adoptUser(ionosUserId: string, payload: { name: string; password?: string }) {
+  return request<ManagedUser>(`/account/users/${ionosUserId}/adopt`, { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function listShareable() {
+  return request<{ items: ShareableResource[]; warnings: string[] }>('/resources/shareable');
+}
+
+// ── Presets (built-in first, then custom) ──
 
 export interface PermissionTemplate {
   id: string;
@@ -203,6 +309,9 @@ export interface PermissionTemplate {
   permissions: Record<string, boolean>;
   sharedResourceTypes: string[];
   isBuiltin: boolean;
+  viewOnlyShares: boolean;
+  allowShares: boolean;
+  credentials: { dcdToken: boolean; s3Key: boolean };
   createdAt: string;
   updatedAt: string;
 }
@@ -305,7 +414,7 @@ export interface AccountUser {
   admin: boolean;
   active: boolean;
   createdDate: string | null;
-  category: 'admin' | 'managed' | 'external';
+  category: 'admin' | 'managed' | 'managed_elsewhere' | 'external';
   managedTokenId?: string;
   managedTokenName?: string;
   managedTokenStatus?: string;
@@ -328,7 +437,7 @@ export interface AccountData {
   contractNumber: number;
   adminUserId: string;
   users: AccountUser[];
-  summary: { total: number; admin: number; managed: number; external: number };
+  summary: { total: number; admin: number; managed: number; managed_elsewhere: number; external: number };
   orphanTokens: OrphanToken[];
 }
 

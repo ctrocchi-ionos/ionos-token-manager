@@ -58,7 +58,7 @@ function AccountCard({ account }: { account: DcdAccount }) {
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="font-medium text-gray-900">{account.label}</div>
-          <div className="text-xs text-gray-500">Contract {account.contractNumber} · {account.tokensHoldingAccess} token(s) with IONOS users</div>
+          <div className="text-xs text-gray-500">Contract {account.contractNumber} · {account.tokensHoldingAccess} active user(s)</div>
         </div>
         <div className={cn(
           'flex items-center gap-1.5 text-xs font-medium px-2 py-1 rounded-md',
@@ -96,7 +96,7 @@ function AccountCard({ account }: { account: DcdAccount }) {
       <ConfirmDialog
         open={confirmRemove}
         title={`Remove "${account.label}"?`}
-        message="This removes the account and its token history from this app. It does not touch IONOS. Accounts whose tokens still have IONOS users cannot be removed: revoke those tokens first."
+        message="This removes the account and its user history from this app. It does not touch IONOS. Accounts with active users cannot be removed: delete or stop managing those users first."
         confirmLabel="Remove account"
         confirmVariant="danger"
         onConfirm={() => { setConfirmRemove(false); removeMut.mutate(); }}
@@ -149,7 +149,7 @@ function BackupCard() {
       <h2 className="font-semibold text-gray-900">Backup &amp; restore</h2>
       <div className="space-y-2">
         <p className="text-sm text-gray-600">
-          Download my database and my key. Together they restore your DCD accounts, tokens, templates and history on this or any other
+          Download my database and my key. Together they restore your DCD accounts, users, presets and history on this or any other
           copy of the app. Keep them apart: together they give access to your saved IONOS tokens.
         </p>
         <div className="flex gap-3 flex-wrap">

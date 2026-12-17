@@ -1,8 +1,9 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
-import CreateToken from './pages/CreateToken';
-import TokenDetail from './pages/TokenDetail';
+import Users from './pages/Users';
+import CreateUser from './pages/CreateUser';
+import UserDetail from './pages/UserDetail';
 import Templates from './pages/Templates';
 import AuditLog from './pages/AuditLog';
 import Account from './pages/Account';
@@ -35,8 +36,10 @@ function AppRoutes() {
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<Dashboard />} />
-        <Route path="/tokens/new" element={<CreateToken />} />
-        <Route path="/tokens/:id" element={<TokenDetail />} />
+        <Route path="/users" element={<Users />} />
+        <Route path="/users/new" element={<CreateUser />} />
+        <Route path="/users/:id" element={<UserDetail />} />
+        <Route path="/tokens/*" element={<Navigate to="/users" replace />} />
         <Route path="/templates" element={<Templates />} />
         <Route path="/audit" element={<AuditLog />} />
         <Route path="/account" element={<Account />} />

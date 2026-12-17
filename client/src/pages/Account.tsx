@@ -163,7 +163,7 @@ export default function Account() {
                         </td>
                         <td className="px-4 py-3 text-gray-500 text-xs">{u.email}</td>
                         <td className="px-4 py-3">
-                          <Link to={`/tokens/${u.managedTokenId}`} className="text-blue-600 hover:underline font-medium">
+                          <Link to={`/users/${u.managedTokenId}`} className="text-blue-600 hover:underline font-medium">
                             {u.managedTokenName}
                           </Link>
                         </td>
@@ -178,9 +178,9 @@ export default function Account() {
                         </td>
                         <td className="px-4 py-3 text-right">
                           <Link
-                            to={`/tokens/${u.managedTokenId}`}
+                            to={`/users/${u.managedTokenId}`}
                             className="text-gray-400 hover:text-blue-600 p-1"
-                            title="View token details"
+                            title="View user"
                           >
                             <ExternalLink className="w-4 h-4" />
                           </Link>
