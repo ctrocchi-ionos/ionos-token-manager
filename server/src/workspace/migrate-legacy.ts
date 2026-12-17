@@ -5,6 +5,8 @@ import { config, decodeJwtHeader, decodeJwtPayload } from '../config.js';
 import { decryptWith, encryptWith } from '../services/crypto.js';
 import { openWorkspace, type Workspace } from './registry.js';
 import * as q from './queries.js';
+import { getUser } from './users-queries.js';
+import { importV1TokenRow } from './v1-convert.js';
 
 export interface LegacyMigrationResult {
   migrated: boolean;
@@ -96,7 +98,7 @@ export function migrateOwner(legacy: Database.Database, ws: Workspace, master: B
   if (ws.db.prepare("SELECT 1 FROM workspace_meta WHERE key = 'legacy_migrated'").get()) {
     // Already migrated earlier (e.g. rollback + redeploy). Never import twice, but never hide tokens either.
     const ids = legacy.prepare(`SELECT id FROM managed_tokens WHERE ${ownerFilter}`).all(ws.email) as Array<{ id: string }>;
-    const missing = ids.filter((r) => !q.getManagedTokenById(ws.db, r.id)).length;
+    const missing = ids.filter((r) => !getUser(ws.db, r.id)).length;
     if (missing > 0) {
       console.warn(`[Migration] ${ws.email} was migrated before; ${missing} token(s) in the old file are not in their workspace. `
         + 'They stay in the renamed old file. Restoring that file (Settings, old whole-app backup) REPLACES the user\'s current '
@@ -160,7 +162,7 @@ export function migrateOwner(legacy: Database.Database, ws: Workspace, master: B
         console.warn(`[Migration] Skipped token ${r.id} (IONOS user ${r.ionos_user_id}) of ${ws.email}: its stored password cannot be decrypted`);
         continue;
       }
-      q.insertTokenRow(ws.db, {
+      importV1TokenRow(ws.db, {
         id: String(r.id), account_id: accountFor(Number(match[1])), name: String(r.name), description: r.description as string | null,
         ionos_token_id: r.ionos_token_id as string | null, ionos_user_id: String(r.ionos_user_id), ionos_group_id: String(r.ionos_group_id),
         sub_user_email: String(r.sub_user_email), sub_user_password_enc: passwordEnc,

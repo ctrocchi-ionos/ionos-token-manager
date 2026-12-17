@@ -9,6 +9,7 @@ const { config } = await import('../config.js');
 const { migrateLegacyDatabase } = await import('./migrate-legacy.js');
 const { openWorkspace, closeAllWorkspaces } = await import('./registry.js');
 const q = await import('./queries.js');
+const u = await import('./users-queries.js');
 const { getAccountAdminToken, toAccountResponse } = await import('../services/dcd-accounts.js');
 const { decryptWith } = await import('../services/crypto.js');
 
@@ -51,16 +52,16 @@ test('splits owners into private workspaces and re-encrypts secrets', () => {
 
   const main = q.getAccountByContract(alice.db, 10000001)!;
   assert.equal(getAccountAdminToken(alice, main.id), aliceAdmin);
-  assert.equal(q.getManagedTokenById(alice.db, 'a1')!.account_id, main.id);
-  assert.equal(decryptWith(alice.key, q.getManagedTokenById(alice.db, 'a1')!.sub_user_password_enc), 'pw-a1');
+  assert.equal(u.getUser(alice.db, 'a1')!.account_id, main.id);
+  assert.equal(decryptWith(alice.key, u.getUser(alice.db, 'a1')!.password_enc!), 'pw-a1');
 
   const placeholder = q.getAccountByContract(alice.db, 777)!;
   assert.equal(toAccountResponse(alice, placeholder).hasToken, false);
-  assert.equal(q.getManagedTokenById(alice.db, 'a2')!.account_id, placeholder.id);
+  assert.equal(u.getUser(alice.db, 'a2')!.account_id, placeholder.id);
 
-  assert.equal(q.getManagedTokenById(alice.db, 'b1'), undefined);
-  assert.ok(q.getManagedTokenById(bob.db, 'b1'));
-  assert.equal(q.getManagedTokenById(alice.db, 'x1'), undefined);
+  assert.equal(u.getUser(alice.db, 'b1'), undefined);
+  assert.ok(u.getUser(bob.db, 'b1'));
+  assert.equal(u.getUser(alice.db, 'x1'), undefined);
 
   assert.ok(q.templateExistsByName(alice.db, 'Alice custom'));
   assert.equal(q.templateExistsByName(bob.db, 'Alice custom'), false);
@@ -80,7 +81,7 @@ test('LEGACY_OWNER_EMAIL receives ownerless tokens; earlier backups are never ov
   // alice and bob are already marked migrated: nothing re-imported. x1 (no contract) is reported again as not in the workspace.
   assert.deepEqual(r, { migrated: true, owners: 3, tokens: 1, skippedTokens: 1 });
   const legacyWs = openWorkspace('legacy@ionos.com');
-  assert.ok(q.getManagedTokenById(legacyWs.db, 'o1'));
+  assert.ok(u.getUser(legacyWs.db, 'o1'));
   // Audit entries from before actors were recorded go to the legacy owner too, like the ownerless tokens
   assert.equal(q.listAuditLog(legacyWs.db, { action: 'token.create.single-user-era' }).total, 1);
   assert.equal(q.listAuditLog(openWorkspace('alice@ionos.com').db, { action: 'token.create.single-user-era' }).total, 0);

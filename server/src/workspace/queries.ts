@@ -59,7 +59,8 @@ export function listTokensHoldingIonosAccess(db: DB): Array<{ id: string; name: 
 
 export function deleteAccount(db: DB, id: string): void {
   db.transaction(() => {
-    db.prepare('DELETE FROM managed_tokens WHERE account_id = ?').run(id);
+    db.prepare('DELETE FROM user_credentials WHERE user_id IN (SELECT id FROM managed_users WHERE account_id = ?)').run(id);
+    db.prepare('DELETE FROM managed_users WHERE account_id = ?').run(id);
     db.prepare('DELETE FROM dcd_accounts WHERE id = ?').run(id);
   })();
 }
@@ -297,9 +298,16 @@ export function readOwner(db: DB): string | undefined {
   return (db.prepare("SELECT value FROM workspace_meta WHERE key = 'owner_email'").get() as { value: string } | undefined)?.value;
 }
 
-/** One encrypted secret from a workspace file (an admin token, else a sub-user password), to test a key against. */
+const hasTable = (db: DB, name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+
+/**
+ * One encrypted secret from a workspace file (an admin token, else a sub-user password), to test a key against.
+ * Reads v2 files and v1 files not converted yet (startup key check, uploaded backups).
+ */
 export function sampleSecret(db: DB): string | undefined {
   const row = (db.prepare('SELECT token_enc AS v FROM dcd_accounts WHERE token_enc IS NOT NULL LIMIT 1').get()
-    ?? db.prepare('SELECT sub_user_password_enc AS v FROM managed_tokens LIMIT 1').get()) as { v: string } | undefined;
+    ?? (hasTable(db, 'managed_users') ? db.prepare('SELECT password_enc AS v FROM managed_users WHERE password_enc IS NOT NULL LIMIT 1').get() : undefined)
+    ?? (hasTable(db, 'managed_tokens') ? db.prepare('SELECT sub_user_password_enc AS v FROM managed_tokens LIMIT 1').get() : undefined)
+  ) as { v: string } | undefined;
   return row?.v;
 }

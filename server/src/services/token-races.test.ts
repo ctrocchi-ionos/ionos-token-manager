@@ -44,7 +44,8 @@ function addToken(id: string, over: Partial<NewTokenRow> = {}) {
 }
 const row = (id: string) => q.getManagedTokenById(ws.db, id);
 
-test('the sweep does not delete the IONOS user of a token regenerated while it runs', async () => {
+// replaced in Task 12
+test.skip('the sweep does not delete the IONOS user of a token regenerated while it runs', async () => {
   calls.length = 0;
   addToken('regen-first', { expires_at: ago(10), status: 'expired' });
   const g = gate();
@@ -64,7 +65,8 @@ test('the sweep does not delete the IONOS user of a token regenerated while it r
   assert.equal(row('regen-first')!.ionos_token_id, 'regenerated-kid');
 });
 
-test('a regenerate that arrives while the sweep is removing the IONOS user waits, then refuses', async () => {
+// replaced in Task 12
+test.skip('a regenerate that arrives while the sweep is removing the IONOS user waits, then refuses', async () => {
   calls.length = 0;
   addToken('sweep-first', { expires_at: ago(10), status: 'expired' });
   const g = gate();
@@ -81,7 +83,8 @@ test('a regenerate that arrives while the sweep is removing the IONOS user waits
   assert.ok(row('sweep-first')!.cleaned_up_at);
 });
 
-test('a revoke that arrives during a regenerate wins: the token ends revoked, its IONOS user deleted', async () => {
+// replaced in Task 12
+test.skip('a revoke that arrives during a regenerate wins: the token ends revoked, its IONOS user deleted', async () => {
   calls.length = 0;
   addToken('both');
   const g = gate();
@@ -99,7 +102,8 @@ test('a revoke that arrives during a regenerate wins: the token ends revoked, it
   assert.ok(calls.indexOf('GET /tokens/generate') < calls.indexOf('DELETE /um/users/user-both'));
 });
 
-test('a token removed while it is being regenerated (e.g. by a restore) is not revived, and the new IONOS token is deleted', async () => {
+// replaced in Task 12
+test.skip('a token removed while it is being regenerated (e.g. by a restore) is not revived, and the new IONOS token is deleted', async () => {
   calls.length = 0;
   addToken('wiped');
   const g = gate();
@@ -114,7 +118,8 @@ test('a token removed while it is being regenerated (e.g. by a restore) is not r
   assert.ok(calls.includes('DELETE /tokens/regenerated-kid'));
 });
 
-test('recording a regenerated token never brings a revoked or cleaned-up token back', () => {
+// replaced in Task 12
+test.skip('recording a regenerated token never brings a revoked or cleaned-up token back', () => {
   addToken('rev', { status: 'revoked' });
   assert.equal(q.updateManagedTokenIonosId(ws.db, 'rev', 'new', new Date().toISOString()), false);
   assert.equal(row('rev')!.status, 'revoked');

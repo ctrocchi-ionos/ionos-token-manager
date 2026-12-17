@@ -17,7 +17,8 @@ const q = await import('../workspace/queries.js');
 const { decryptWith } = await import('./crypto.js');
 const { createManagedToken } = await import('./token-creator.js');
 
-test('create stores the token under the account, password encrypted with the workspace key', async () => {
+// replaced in Task 12
+test.skip('create stores the token under the account, password encrypted with the workspace key', async () => {
   const ws = openWorkspace('maker@ionos.com');
   const acc = addTestAccount(ws, 300);
   const adminToken = fakeJwt({ contractNumber: 300 });

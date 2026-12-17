@@ -1,9 +1,13 @@
 import type Database from 'better-sqlite3';
-import { v4 as uuidv4 } from 'uuid';
+import { importV1TokenRow } from './v1-convert.js';
+import type { TokenRow } from './types.js';
 
-export const WORKSPACE_SCHEMA_VERSION = 1;
+export const WORKSPACE_SCHEMA_VERSION = 2;
 
-const MIGRATIONS: Record<number, string[]> = {
+/** A migration step: SQL to run, or code (it runs inside the same transaction). */
+type Step = string | ((db: Database.Database) => void);
+
+const MIGRATIONS: Record<number, Step[]> = {
   1: [
     `CREATE TABLE workspace_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
     `CREATE TABLE dcd_accounts (
@@ -65,7 +69,57 @@ const MIGRATIONS: Record<number, string[]> = {
     `CREATE INDEX idx_audit_created ON audit_log(created_at)`,
     `CREATE INDEX idx_audit_action ON audit_log(action)`,
   ],
+  // v2: users at the centre. Every v1 token row becomes a user (same id) plus its DCD token credential.
+  2: [
+    `CREATE TABLE managed_users (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL REFERENCES dcd_accounts(id),
+      name TEXT NOT NULL,
+      description TEXT,
+      ionos_user_id TEXT NOT NULL,
+      ionos_group_id TEXT NOT NULL,
+      email TEXT NOT NULL,
+      password_enc TEXT,
+      permissions TEXT NOT NULL DEFAULT '{}',
+      shared_resources TEXT NOT NULL DEFAULT '[]',
+      preset_id TEXT,
+      origin TEXT NOT NULL,
+      delete_mode TEXT NOT NULL,
+      auto_cleanup INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      deleted_at TEXT,
+      last_sync_at TEXT,
+      sync_state TEXT NOT NULL DEFAULT '[]'
+    )`,
+    `CREATE INDEX idx_users_account ON managed_users(account_id, status)`,
+    `CREATE TABLE user_credentials (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES managed_users(id),
+      kind TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      ionos_ref TEXT NOT NULL,
+      ttl_seconds INTEGER,
+      expires_at TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      revoked_at TEXT
+    )`,
+    `CREATE INDEX idx_credentials_user ON user_credentials(user_id)`,
+    `CREATE INDEX idx_credentials_expires ON user_credentials(expires_at)`,
+    (db) => {
+      for (const row of db.prepare('SELECT * FROM managed_tokens').all() as TokenRow[]) importV1TokenRow(db, row);
+    },
+    `DROP TABLE managed_tokens`,
+    // The old built-in templates are replaced by presets defined in code; custom templates stay
+    `DELETE FROM permission_templates WHERE is_builtin = 1`,
+  ],
 };
+
+/** True when opening this file would convert v1 token rows to v2 (the caller copies the file first). */
+export function needsPreV2Backup(db: Database.Database): boolean {
+  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'managed_tokens'").get();
+}
 
 export function initializeWorkspaceSchema(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_version (
@@ -75,29 +129,11 @@ export function initializeWorkspaceSchema(db: Database.Database): void {
   const row = db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number | null };
   for (let v = (row.v ?? 0) + 1; v <= WORKSPACE_SCHEMA_VERSION; v++) {
     db.transaction(() => {
-      for (const sql of MIGRATIONS[v]) db.exec(sql);
+      for (const step of MIGRATIONS[v]) {
+        if (typeof step === 'string') db.exec(step);
+        else step(db);
+      }
       db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(v);
     })();
   }
-}
-
-const BUILTIN_TEMPLATES: Array<{ name: string; description: string; permissions: Record<string, boolean> }> = [
-  { name: 'AI Model Hub', description: 'AI Model Hub access only', permissions: { accessAndManageAiModelHub: true } },
-  { name: 'S3 Only', description: 'Object storage access only', permissions: { s3Privilege: true } },
-  { name: 'Read-Only Monitoring', description: 'View activity logs and monitoring data', permissions: { accessActivityLog: true, accessAndManageMonitoring: true } },
-  { name: 'Kubernetes Developer', description: 'Create and manage Kubernetes clusters and container registry', permissions: { createK8sCluster: true, manageRegistry: true, accessAndManageKaas: true } },
-  { name: 'Database Admin', description: 'Full DBaaS and Data Platform management', permissions: { manageDBaaS: true, manageDataplatform: true } },
-  { name: 'Network Engineer', description: 'DNS, VPN, CDN, and API Gateway management', permissions: { accessAndManageDns: true, accessAndManageCdn: true, accessAndManageVpn: true, accessAndManageApiGateway: true, createPcc: true } },
-  { name: 'Full DevOps', description: 'All compute, storage, Kubernetes, and monitoring permissions', permissions: { createDataCenter: true, createSnapshot: true, reserveIp: true, createPcc: true, s3Privilege: true, createBackupUnit: true, createInternetAccess: true, createK8sCluster: true, createFlowLog: true, accessActivityLog: true, accessAndManageMonitoring: true, accessAndManageCertificates: true, manageDBaaS: true, manageRegistry: true, accessAndManageLogging: true, manageDataplatform: true, createNetworkSecurityGroups: true } },
-  { name: 'AI / ML Engineer', description: 'AI Model Hub and S3 storage access', permissions: { accessAndManageAiModelHub: true, s3Privilege: true } },
-  { name: 'Security Auditor', description: 'Read-only access to logs, monitoring, certificates, and IAM', permissions: { accessActivityLog: true, accessAndManageMonitoring: true, accessAndManageCertificates: true, accessAndManageLogging: true, accessAndManageIamResources: true } },
-];
-
-/** Insert any missing built-in template (matched by name). Safe to run on every open. */
-export function seedBuiltinTemplates(db: Database.Database): void {
-  const insert = db.prepare(`INSERT OR IGNORE INTO permission_templates (id, name, description, permissions, shared_resource_types, is_builtin)
-    VALUES (?, ?, ?, ?, '[]', 1)`);
-  db.transaction(() => {
-    for (const t of BUILTIN_TEMPLATES) insert.run(uuidv4(), t.name, t.description, JSON.stringify(t.permissions));
-  })();
 }

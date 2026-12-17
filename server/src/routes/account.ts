@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import * as ionosCloud from '../services/ionos-cloud.js';
 import * as ionosAuth from '../services/ionos-auth.js';
 import * as q from '../workspace/queries.js';
+import { listCredentials, listUsers } from '../workspace/users-queries.js';
 import { getAccountAdminToken, toAccountResponse } from '../services/dcd-accounts.js';
 import { decodeJwtPayload } from '../config.js';
 import { AppError } from '../middleware/error-handler.js';
@@ -26,9 +27,9 @@ router.get('/users', asyncHandler(async (req: Request, res: Response) => {
     ionosCloud.listUsers(adminToken),
     ionosAuth.listTokens(adminToken),
   ]);
-  const managedTokens = q.listManagedTokens(req.ws.db, { accountId: req.account.id, limit: 100000 }).items;
+  const managedUsers = listUsers(req.ws.db, { accountId: req.account.id });
 
-  const managedByUserId = new Map(managedTokens.map((t) => [t.ionos_user_id, { id: t.id, name: t.name, status: t.status }]));
+  const managedByUserId = new Map(managedUsers.map((t) => [t.ionos_user_id, { id: t.id, name: t.name, status: t.status }]));
 
   const users = ionosUsers.map((u) => {
     const isAdmin = u.id === adminUserId;
@@ -67,7 +68,8 @@ router.get('/users', asyncHandler(async (req: Request, res: Response) => {
   };
 
   // Admin-account tokens not used by this tool
-  const managedIonosTokenIds = new Set(managedTokens.map((t) => t.ionos_token_id).filter(Boolean));
+  const managedIonosTokenIds = new Set(managedUsers.flatMap((u) => listCredentials(req.ws.db, u.id))
+    .filter((c) => c.kind === 'dcd_token').map((c) => c.ionos_ref));
   const orphanTokens = ionosTokens
     .filter((t) => t.id !== account.token_id && !managedIonosTokenIds.has(t.id))
     .map((t) => ({
@@ -90,8 +92,7 @@ router.delete('/external-users/:userId', asyncHandler(async (req: Request, res: 
   if (userId === decodeJwtPayload(adminToken).identity.uuid) {
     throw new AppError('Cannot delete the admin user', 'FORBIDDEN', 403);
   }
-  const managed = q.listManagedTokens(req.ws.db, { accountId: req.account.id, limit: 100000 }).items;
-  if (managed.some((t) => t.ionos_user_id === userId)) {
+  if (listUsers(req.ws.db, { accountId: req.account.id }).some((u) => u.ionos_user_id === userId)) {
     throw new AppError('This is a managed user. Delete it from the Dashboard instead.', 'VALIDATION_ERROR', 400);
   }
   // Colleagues sharing a contract each have a private workspace, so their token users look

@@ -8,6 +8,7 @@ mockIonos(() => ({ status: verifyStatus }));
 
 const { openWorkspace } = await import('../workspace/registry.js');
 const q = await import('../workspace/queries.js');
+const users = await import('../workspace/users-queries.js');
 const svc = await import('./dcd-accounts.js');
 
 const ws = openWorkspace('acc@ionos.com');
@@ -64,17 +65,23 @@ test('admin token errors are explicit', () => {
   assert.throws(() => svc.getAccountAdminToken(ws, 'nope'), (e: any) => e.code === 'NOT_FOUND');
 });
 
-test('remove: refused while a token still holds an IONOS user; allowed after revoke', () => {
+test('remove: refused while a user still exists in IONOS; allowed after it is deleted', () => {
   const id = addTestAccount(ws, 700);
-  q.insertManagedToken(ws.db, {
-    id: 'tok-700', account_id: id, name: 'n', description: null, ionos_token_id: 't', ionos_user_id: 'u', ionos_group_id: 'g',
-    sub_user_email: 'e', sub_user_password_enc: 'p', permissions: '{}', shared_resources: '[]', template_id: null,
-    ttl_seconds: 60, expires_at: new Date(Date.now() + 3600_000).toISOString(), status: 'active', cleanup_on_delete: 1,
+  users.insertUser(ws.db, {
+    id: 'usr-700', account_id: id, name: 'n', description: null, ionos_user_id: 'u', ionos_group_id: 'g', email: 'e',
+    password_enc: 'p', permissions: '{}', shared_resources: '[]', preset_id: null, origin: 'created',
+    delete_mode: 'delete_in_ionos', auto_cleanup: 1, status: 'active',
+  });
+  users.insertCredential(ws.db, {
+    id: 'cred-700', user_id: 'usr-700', kind: 'dcd_token', label: '', ionos_ref: 't', ttl_seconds: 60,
+    expires_at: new Date(Date.now() + 3600_000).toISOString(), status: 'active',
   });
   assert.throws(() => svc.removeAccount(ws, id), (e: any) => e.code === 'ACCOUNT_IN_USE');
-  q.updateManagedTokenStatus(ws.db, 'tok-700', 'revoked');
+  users.updateUser(ws.db, 'usr-700', { status: 'deleted' });
   svc.removeAccount(ws, id);
   assert.equal(q.getAccount(ws.db, id), undefined);
+  assert.equal(users.getUser(ws.db, 'usr-700'), undefined);
+  assert.equal(users.getCredential(ws.db, 'cred-700'), undefined);
 });
 
 test("another user's workspace cannot see or use this account", () => {

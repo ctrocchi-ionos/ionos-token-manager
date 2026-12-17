@@ -29,12 +29,12 @@ test('workspace folder is private to the server user', () => {
   assert.equal(mode, 0o700);
 });
 
-test('built-in templates are seeded once per workspace', () => {
+test('no built-in templates are seeded (presets live in code), also on reopen', () => {
   const ws = reg.openWorkspace('erin@ionos.com');
   reg.closeAllWorkspaces();
-  const again = reg.openWorkspace('erin@ionos.com'); // seeding runs again, must not duplicate
+  const again = reg.openWorkspace('erin@ionos.com');
   const n = (again.db.prepare('SELECT COUNT(*) AS c FROM permission_templates WHERE is_builtin = 1').get() as { c: number }).c;
-  assert.equal(n, 9);
+  assert.equal(n, 0);
   assert.equal(ws.id, again.id);
 });
 

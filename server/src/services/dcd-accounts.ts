@@ -5,6 +5,7 @@ import { AppError, NotFoundError, ValidationError } from '../middleware/error-ha
 import * as ionosCloud from './ionos-cloud.js';
 import { decryptWith, encryptWith } from './crypto.js';
 import * as q from '../workspace/queries.js';
+import * as users from '../workspace/users-queries.js';
 import { isoUtc } from '../lib/time.js';
 import type { Workspace } from '../workspace/registry.js';
 import type { AccountRow } from '../workspace/types.js';
@@ -146,11 +147,10 @@ export function renameAccountLabel(ws: Workspace, accountId: string, label: stri
 
 export function removeAccount(ws: Workspace, accountId: string): void {
   const account = mustGet(ws, accountId);
-  q.markExpiredTokens(ws.db, accountId);
-  const holding = q.countTokensHoldingIonosAccess(ws.db, accountId);
+  const holding = users.countUsersHoldingIonosAccess(ws.db, accountId);
   if (holding > 0) {
     throw new AppError(
-      `${holding} token(s) in "${account.label}" still have IONOS users. Revoke them first.`,
+      `${holding} user(s) in "${account.label}" still exist in IONOS. Delete them first.`,
       'ACCOUNT_IN_USE', 409,
     );
   }
@@ -183,7 +183,7 @@ export function toAccountResponse(ws: Workspace, a: AccountRow): DcdAccountRespo
     tokenId: a.token_id,
     expiresAt: a.expires_at,
     daysRemaining: Math.max(0, Math.floor(msLeft / 86400000)),
-    tokensHoldingAccess: q.countTokensHoldingIonosAccess(ws.db, a.id),
+    tokensHoldingAccess: users.countUsersHoldingIonosAccess(ws.db, a.id),
     updatedAt: isoUtc(a.updated_at),
     expired: !!a.expires_at && msLeft <= 0,
   };

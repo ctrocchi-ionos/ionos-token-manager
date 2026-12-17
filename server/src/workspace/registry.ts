@@ -1,10 +1,10 @@
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, readdirSync } from 'fs';
+import { constants as fsConstants, copyFileSync, existsSync, mkdirSync, readdirSync } from 'fs';
 import { join } from 'path';
 import Database from 'better-sqlite3';
 import { config } from '../config.js';
 import { deriveWorkspaceKey } from '../services/crypto.js';
-import { initializeWorkspaceSchema, seedBuiltinTemplates } from './schema.js';
+import { initializeWorkspaceSchema, needsPreV2Backup } from './schema.js';
 import { readOwner } from './queries.js';
 
 /** One signed-in user's private data: their own SQLite file and their own encryption key. */
@@ -53,10 +53,22 @@ function openEntry(email: string): OpenEntry {
   const dir = join(workspacesRoot(), id);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 
-  const db = new Database(join(dir, DB_FILE));
+  const file = join(dir, DB_FILE);
+  const db = new Database(file);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
-  initializeWorkspaceSchema(db);
+  try {
+    if (needsPreV2Backup(db)) {
+      // Keep the v1 file as it was before converting it: write the WAL into it, then copy it next to it
+      const [cp] = db.pragma('wal_checkpoint(TRUNCATE)') as Array<{ busy: number }>;
+      if (cp?.busy) throw new Error(`Workspace ${id} is busy; not converting it without a complete backup`);
+      copyFileSync(file, `${file}.pre-v2-${Date.now()}`, fsConstants.COPYFILE_EXCL);
+    }
+    initializeWorkspaceSchema(db);
+  } catch (err) {
+    db.close(); // no backup, no migration: the file stays as it was
+    throw err;
+  }
 
   const owner = readOwner(db);
   if (owner === undefined) {
@@ -65,7 +77,6 @@ function openEntry(email: string): OpenEntry {
     db.close();
     throw new Error(`Workspace ${id} belongs to a different user`);
   }
-  seedBuiltinTemplates(db);
 
   const entry: OpenEntry = {
     ws: { id, email: normalized, db, key: deriveWorkspaceKey(config.getEncryptionKey(), id) },
