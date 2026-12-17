@@ -1,5 +1,4 @@
 import { v4 as uuidv4 } from 'uuid';
-import { randomBytes } from 'crypto';
 import axios from 'axios';
 import { decodeJwtHeader, decodeJwtPayload } from '../config.js';
 import { encryptWith, decryptWith } from './crypto.js';
@@ -9,39 +8,12 @@ import * as q from '../workspace/queries.js';
 import { getAccountAdminToken } from './dcd-accounts.js';
 import { TokenCreationError, AppError, NotFoundError } from '../middleware/error-handler.js';
 import { withKeyLock } from '../lib/key-lock.js';
+import { Rollback } from '../lib/rollback.js';
+import { generatePassword } from './users.js';
 import { isoUtc } from '../lib/time.js';
 import type { Workspace } from '../workspace/registry.js';
 import type { TokenRow } from '../workspace/types.js';
 import type { CreateTokenRequest, CreateTokenResult, ManagedTokenResponse } from '../types/app.js';
-
-class Rollback {
-  private steps: Array<{ name: string; fn: () => Promise<void> }> = [];
-
-  add(name: string, fn: () => Promise<void>) {
-    this.steps.unshift({ name, fn }); // LIFO
-  }
-
-  async execute(): Promise<string[]> {
-    const results: string[] = [];
-    for (const step of this.steps) {
-      try {
-        await step.fn();
-        results.push(`${step.name}: OK`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'unknown';
-        results.push(`${step.name}: FAILED (${msg})`);
-        console.error(`Rollback step "${step.name}" failed:`, msg);
-      }
-    }
-    return results;
-  }
-}
-
-function generatePassword(): string {
-  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%&*';
-  const bytes = randomBytes(32);
-  return Array.from(bytes).map((b) => chars[b % chars.length]).join('');
-}
 
 function isNotFound(err: unknown): boolean {
   return axios.isAxiosError(err) && err.response?.status === 404;

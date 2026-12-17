@@ -54,6 +54,27 @@ async function waitForCompletion(resp: AxiosResponse, adminToken: string, timeou
   throw new Error('IONOS operation timed out');
 }
 
+/**
+ * IONOS accepted a create (202) but the request did not reach DONE (failed or timed out).
+ * The resource may still exist or appear later, so the caller must delete `resourceId` when rolling back.
+ */
+export class UnconfirmedCreateError extends Error {
+  constructor(public readonly resourceId: string, message: string) {
+    super(message);
+    this.name = 'UnconfirmedCreateError';
+  }
+}
+
+async function waitForCreate(resp: AxiosResponse, adminToken: string): Promise<void> {
+  try {
+    await waitForCompletion(resp, adminToken);
+  } catch (err) {
+    const id = resp.data?.id;
+    if (typeof id === 'string' && id) throw new UnconfirmedCreateError(id, err instanceof Error ? err.message : 'unknown');
+    throw err;
+  }
+}
+
 // ── Users ──
 
 export async function createUser(adminToken: string, params: {
@@ -74,7 +95,7 @@ export async function createUser(adminToken: string, params: {
       forceSecAuth: false,
     },
   });
-  await waitForCompletion(resp, adminToken);
+  await waitForCreate(resp, adminToken);
   return resp.data;
 }
 
@@ -113,7 +134,7 @@ export async function createGroup(adminToken: string, name: string, permissions:
   const resp = await client.post('/um/groups', {
     properties: permissionsToGroupProperties(name, permissions),
   });
-  await waitForCompletion(resp, adminToken);
+  await waitForCreate(resp, adminToken);
   return resp.data;
 }
 
@@ -237,7 +258,7 @@ export class S3KeyIncompleteError extends Error {
 export async function createS3Key(adminToken: string, userId: string): Promise<{ id: string; secretKey: string }> {
   const client = createClient(adminToken);
   const resp = await client.post(`/um/users/${userId}/s3keys`);
-  await waitForCompletion(resp, adminToken);
+  await waitForCreate(resp, adminToken);
   const secretKey = resp.data?.properties?.secretKey;
   if (!resp.data?.id) throw new Error('Unexpected S3 key response from IONOS');
   if (!secretKey) throw new S3KeyIncompleteError(resp.data.id);

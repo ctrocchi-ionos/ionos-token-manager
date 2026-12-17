@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { listS3Keys, createS3Key, deleteS3Key, S3KeyIncompleteError } from './ionos-cloud.js';
+import { listS3Keys, createS3Key, deleteS3Key, S3KeyIncompleteError, UnconfirmedCreateError } from './ionos-cloud.js';
 import { signRequest, regionOf } from './s3-sigv4.js';
 
 /**
@@ -71,6 +71,7 @@ export async function checkUserBuckets(
       secretKey = k.secretKey;
     } catch (err) {
       if (err instanceof S3KeyIncompleteError) keyId = err.keyId; // created without a secret: still must be deleted
+      if (err instanceof UnconfirmedCreateError) keyId = err.resourceId; // accepted but not confirmed: may still appear
       throw err;
     }
     await sleep(PROPAGATION_MS);

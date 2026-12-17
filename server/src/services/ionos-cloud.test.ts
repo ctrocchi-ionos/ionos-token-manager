@@ -139,3 +139,13 @@ describe('createS3Key without secret', () => {
     await assert.rejects(cloud.createS3Key(T, 'U1'), (e: any) => e instanceof cloud.S3KeyIncompleteError && e.keyId === 'K9');
   });
 });
+
+describe('create answered 202 that does not reach DONE', () => {
+  it('throws UnconfirmedCreateError carrying the id, so the caller can delete it', async () => {
+    mockIonos((method) => (method === 'POST'
+      ? { status: 202, data: { id: 'G7' }, headers: { location: 'https://api.ionos.com/cloudapi/v6/requests/r1/status' } }
+      : { status: 200, data: { metadata: { status: 'FAILED', message: 'quota' } } }));
+    await assert.rejects(cloud.createGroup(T, 'tm-x', {}), (e: any) =>
+      e instanceof cloud.UnconfirmedCreateError && e.resourceId === 'G7' && /quota/.test(e.message));
+  });
+});

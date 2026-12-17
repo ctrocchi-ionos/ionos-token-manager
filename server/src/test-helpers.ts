@@ -18,11 +18,12 @@ export function fakeJwt(opts: { contractNumber: number; uuid?: string; kid?: str
   return `${b64(header)}.${b64(payload)}.sig`;
 }
 
-type MockReply = { status: number; data?: unknown };
+type MockReply = { status: number; data?: unknown; headers?: Record<string, string> };
 
 /**
  * Route every axios call through `handler` (which may wait). Returns the list of "METHOD url" calls made.
  * Errors are shaped like axios 1.x errors, including the top-level `status`; status 0 means IONOS never answered.
+ * A reply may carry `headers` (e.g. `location` with a 202); the status poll (`axios.get(location)`) comes through `handler` too.
  */
 export function mockIonos(handler: (method: string, url: string, body?: unknown) => MockReply | Promise<MockReply>): string[] {
   const calls: string[] = [];
@@ -43,8 +44,9 @@ export function mockIonos(handler: (method: string, url: string, body?: unknown)
       }
       throw e;
     }
-    return { status: r.status, headers: {}, data: r.data ?? {} };
+    return { status: r.status, headers: r.headers ?? {}, data: r.data ?? {} };
   };
+  (axios as unknown as { get: (url: string) => unknown }).get = (url: string) => respond('GET', url);
   (axios as unknown as { create: () => unknown }).create = () => ({
     get: (url: string) => respond('GET', url),
     delete: (url: string) => respond('DELETE', url),
