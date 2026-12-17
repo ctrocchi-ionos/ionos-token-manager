@@ -2,17 +2,20 @@
 
 A self-hosted web app for IONOS Cloud account owners who need to hand out scoped, time-limited API tokens to teammates or automation tools, without giving them full account access.
 
-**Version 2.0.** Every user now has private data, and one user can manage several IONOS contracts. Coming from 1.x? Read [Upgrading from 1.x](#upgrading-from-1x) first. All changes are in [CHANGELOG.md](CHANGELOG.md).
+**Version 3.0.** The IONOS user is now the centre: one user can have several DCD tokens and S3 keys, and you can edit, sync, adopt and safely delete users. Coming from 2.x? Read [Upgrading from 2.x](#upgrading-from-2x) first. Coming from 1.x? Read [Upgrading from 1.x](#upgrading-from-1x) too. All changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 
-- **Create scoped tokens.** Each token gets its own IONOS sub-user with only the permissions you choose (read VMs, manage DNS, etc.), optionally limited to chosen datacenters.
-- **Set an expiry.** Tokens expire automatically; the app tracks their status.
-- **Automatic cleanup.** Expired tokens' sub-users and groups are removed after a grace period (default 7 days).
-- **Permission templates.** Save common permission sets so you don't repeat yourself. Nine are built in.
+- **Users at the centre.** Each user is an IONOS sub-user with its own group. A user can have several DCD tokens and up to 5 S3 keys, each added, paused or removed on its own.
+- **Presets.** Start a new user from VDC Operator, S3 only, Read-only or AI Model Hub. All 29 IONOS group rights can be switched one by one.
+- **Share resources.** Give a user datacenters, Kubernetes clusters, IP blocks or snapshots, edit or view-only.
+- **Edit later.** Change rights, shared resources and expiry on the user page. The change is applied in IONOS.
+- **Sync check.** Compare a user with IONOS. If someone changed it in DCD, accept the change or apply the tool's version again.
+- **Adopt.** Take over an existing IONOS user that the tool did not create.
+- **Safe delete.** Before a user is deleted in IONOS, the app checks for S3 buckets. Or just stop managing the user and leave IONOS as it is.
+- **Automatic cleanup.** Expired users are removed after a grace period (default 7 days), only when it is safe. See [Expiry cleanup](#expiry-cleanup).
 - **Audit log.** Every action is recorded, with time, DCD account and any errors.
-- **IONOS Users page.** See every sub-user on the selected IONOS contract and which token it belongs to.
-- **Private workspaces.** Every signed-in user has their own database and key. Nobody else can see their accounts, tokens, templates or audit log.
+- **Private workspaces.** Every signed-in user has their own database and key. Nobody else can see their accounts, users or audit log.
 - **Several DCD accounts.** Connect every IONOS contract you manage and switch between them in the sidebar.
 - **Your own backups.** Download your data and your key; restore them on this or any other copy of the app.
 
@@ -68,7 +71,7 @@ Settings come from environment variables, or from a `.env` file in the project f
 | `HOST` | `0.0.0.0` | Interface to bind to. Use `127.0.0.1` to keep it on this machine. |
 | `ENCRYPTION_KEY` | *(generated on a new install)* | Master key, 64 hex characters. See [Master key](#master-key). Never change it on an existing install. |
 | `PROXY_SECRET` | *(none)* | Optional. Shared secret your SSO proxy sends as `X-Proxy-Secret`. If set, it must be at least 32 characters (e.g. `openssl rand -hex 32`), otherwise the app refuses to start. Without it, anyone who can reach the port can claim any identity via `X-Auth-Email`. |
-| `EXPIRED_CLEANUP_GRACE_DAYS` | `7` | Days after expiry before the app deletes a token's IONOS sub-user and group (only for tokens created with cleanup on). `-1` turns it off. |
+| `EXPIRED_CLEANUP_GRACE_DAYS` | `7` | Days after expiry before the app deletes an expired user in IONOS, when all the rules in [Expiry cleanup](#expiry-cleanup) hold. `-1` turns it off. |
 | `LEGACY_OWNER_EMAIL` | *(none)* | Only for installs that predate per-user ownership (before 1.1): the email that owns rows with no owner. Needed on upgrade (the app refuses to start without it when such rows exist) and to restore such an old backup. |
 | `PUBLIC_DIR` | `<project>/public` | The built frontend. Rarely needs changing. |
 | `DOTENV_PATH` | `<project>/.env` | Where the `.env` file is read from (and where a new master key is added). Set it as a real environment variable: it cannot come from `.env` itself. |
@@ -87,6 +90,7 @@ All stored secrets (admin tokens, sub-user passwords) are encrypted. Each user's
 ### Data folder
 
 - `DATA_DIR/workspaces/<id>/workspace.db`: one private database per user. `<id>` is a hash of their email, so no email appears in folder names.
+- `DATA_DIR/workspaces/<id>/workspace.db.pre-v2-<time>`: the copy made before the 3.0 upgrade. Delete it once you are happy.
 - `DATA_DIR/encryption.key`: safety copy of the master key.
 - `DATA_DIR/key-check`: fingerprint of the master key.
 - `DATA_DIR/tokenmanager.db.migrated-<time>` (plus `-wal` and `-shm`, if present): the 1.x database, kept after the upgrade. Delete it once you are happy.
@@ -103,6 +107,15 @@ In **Settings → Backup & restore**, every user can download two files: **my da
 - The upload limit is 50 MB, so a database of up to about 37 MB.
 
 To remove a user's data entirely: first have them revoke their tokens (or remove the `tkn-*` users yourself in DCD), because deleting the folder does not touch IONOS. Then stop the app and delete their `DATA_DIR/workspaces/<id>/` folder.
+
+## Upgrading from 2.x
+
+The first time 3.0 opens a workspace, it moves the data to the new layout (schema v2). It is automatic.
+
+- **Backup first.** Before it changes anything, it saves a copy next to the database: `workspace.db.pre-v2-<epoch ms>`. To go back, stop the app, put that copy back as `workspace.db` and start 2.x.
+- Every token becomes a user with one DCD token. Passwords, rights, shared resources and expiry are kept. Nothing is deleted in IONOS.
+- The nine built-in templates are replaced by four presets. Your own templates are kept.
+- **`/api/tokens` is removed.** Use `/api/users` instead (a user has `/api/users/:id/tokens` and `/api/users/:id/s3keys`). The old `/tokens/...` pages redirect to the user list.
 
 ## Upgrading from 1.x
 
@@ -146,36 +159,64 @@ Do not keep the `workspaces/` folder when you upgrade again: users already migra
 - Every change needs the `X-Requested-With: token-manager` header (the UI sends it), which blocks cross-site form posts.
 - Rate limits are per user: 300 requests and 60 changes per minute.
 - Backups are per user; nobody can download anyone else's data.
-- Revoke only reports success once IONOS has removed the access.
+- Delete only reports success once IONOS has removed the user.
 
 ## Using it
 
-### Creating a token
+### Creating a user
 
-1. Click **Create Token**.
-2. Give it a name and a description.
-3. Pick permissions, or start from a template.
-4. Optionally pick datacenters to share with it.
-5. Set a lifetime (TTL).
-6. Click **Create Token**.
+1. Click **Create user** and give it a name and a description.
+2. Pick a preset, or switch rights on and off yourself.
+3. Optionally pick resources to share with it, and whether it may share them on.
+4. Choose what it gets: a DCD token, an S3 key, or both. Set the lifetime (TTL) of the token.
+5. Click **Create**.
 
-The app creates an IONOS sub-user and a token tied to that user, in the DCD account selected in the sidebar. The token value is shown once: copy it, because it won't be shown again.
+The app creates the IONOS sub-user and its own group in the DCD account selected in the sidebar. The token value and the S3 secret key are shown once: copy them, because they won't be shown again.
 
-### Permission templates
+### The user page
 
-Save a set of permissions as a template to reuse it. Nine are built in (read-only monitoring, Kubernetes developer, database admin, and more). Your own templates are private to you.
+- **Tokens.** Add another DCD token at any time, or remove one. Each has its own expiry. Days left are highlighted at 30 and 7.
+- **S3 keys.** Up to 5 per user. Add, pause or remove each one. The secret is shown once.
+- **Rights and shares.** Edit them; the change is applied in IONOS.
+- **Sync check.** Shows what differs from IONOS. For each difference: accept it (the tool follows IONOS) or apply the tool's version again.
+- **Delete.** Choose **Stop managing** (nothing changes in IONOS) or **Delete in IONOS**.
+
+### Presets
+
+Four are built in: VDC Operator, S3 only, Read-only and AI Model Hub. They are starting points: you can change every right when you create a user.
+
+### Adopting a user
+
+The **Account** page lists every sub-user on the selected contract. Click **Adopt** on one the tool did not create to manage it here. If you know the user's password you can enter it, so the app can read the user's existing tokens; it is checked with IONOS first.
+
+Users made by another Token Manager workspace (a colleague on the same contract) are shown as "managed elsewhere". They have an email like `tkn-…@c<contract>.tokenmanager.internal` or sit in a group starting with `tm-` or `tkn-`. They cannot be adopted or deleted from here, unless this workspace already has a row for them.
+
+### Deleting a user
+
+**Delete in IONOS** first checks whether the user owns S3 buckets. IONOS may delete a user's buckets together with the user. If buckets were found, or the check could not be completed (for example the user has 5 S3 keys, or IONOS did not answer), the app asks you to type this exact phrase:
+
+`I ACCEPT THE RISK OF LOSING THE BUCKETS`
+
+The group is deleted too when this user is its only member. Otherwise the user is only removed from it.
+
+### Expiry cleanup
+
+Every hour the app marks tokens past their expiry as expired. It deletes a user in IONOS only when **all** of this holds:
+
+- the user is active, auto cleanup is on, and the delete mode is **Delete in IONOS**
+- the user has at least one DCD token, and every one is expired (not removed by hand) for longer than `EXPIRED_CLEANUP_GRACE_DAYS`
+- the user has no S3 key in the tool and none live in IONOS
+- the bucket check worked and found no buckets
+
+Otherwise the user is skipped and the reason is logged. `-1` turns the whole cleanup off.
 
 ### DCD accounts and their token expiry
 
 Each DCD account's admin token is checked with IONOS when you save it, but it is **not** renewed automatically. The sidebar and Settings show the days left for each account. Paste a fresh token (**Settings → Replace token**) before it expires.
 
-### IONOS Users
-
-Lists the sub-users of the selected contract: the admin, the users of your tokens, and anything else ("external"). External users can be deleted from here, except ones the Token Manager created.
-
 ### Audit log
 
-Every operation is logged: token creation, revoke, regenerate, account changes, backups, errors. Find it on the **Audit Log** page, and export it as CSV or JSON.
+Every operation is logged: user creation, edits, tokens, S3 keys, sync, adopt, delete, account changes, backups, errors. Find it on the **Audit Log** page, and export it as CSV or JSON.
 
 ## Development
 
@@ -189,6 +230,6 @@ npm run typecheck -w server    # server type check
 
 ## Known limitations
 
-- **Token values are shown once.** Only the IONOS token id is stored. If a token is lost, regenerate it.
-- **Orphan tokens** (tokens on your IONOS account not created by this app) are shown on the IONOS Users page but cannot be deleted from here. Manage them in DCD.
-- **IONOS users created by the Token Manager (`tkn-*`) cannot be deleted from the IONOS Users page.** Revoke the token instead. Colleagues who share a contract each have their own workspace, so they see each other's `tkn-*` users as "external" and cannot delete them; the owner revokes them, or you remove them in DCD.
+- **Token values and S3 secrets are shown once.** Only the IONOS ids are stored. If one is lost, add a new one and remove the old.
+- **Colleagues on one contract** each have their own workspace. A user one colleague made shows as "managed elsewhere" for the others; only its owner can edit, adopt or delete it. Otherwise remove it in DCD.
+- **Buckets.** The bucket check looks at the user's own S3 endpoints. If it cannot be completed, treat the buckets as unknown.

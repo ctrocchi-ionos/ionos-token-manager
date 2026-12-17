@@ -1,5 +1,35 @@
 # Changelog
 
+## 3.0.0 (2026-12-17)
+
+The IONOS user is now at the centre. Read [Upgrading from 2.x](README.md#upgrading-from-2x) in the README before you deploy it.
+
+### New
+- **Users with several credentials.** A user can have several DCD tokens (each with its own expiry) and up to 5 S3 keys,
+  added, paused or removed on their own.
+- **Presets** (VDC Operator, S3 only, Read-only, AI Model Hub) replace the built-in templates.
+- **29 IONOS rights**, switched one by one. Four are new: Nextcloud Workspace, Tracing, KMS access, KMS management.
+- **More sharing types.** Datacenters, Kubernetes clusters, IP blocks and snapshots, with edit and share privileges (or view-only).
+- **Edit a user** (rights, shared resources, expiry) and apply it in IONOS.
+- **Sync check** against IONOS, one user or all: accept what changed in DCD, or apply the tool's version again.
+- **Adopt** existing IONOS users. Users managed by another Token Manager workspace (a `tkn-…@c<contract>.tokenmanager.internal`
+  email or a `tm-`/`tkn-` group) cannot be adopted or deleted from here.
+- **Safe delete.** A bucket check runs first. If buckets were found or could not be verified, you must type
+  `I ACCEPT THE RISK OF LOSING THE BUCKETS`. "Stop managing" leaves IONOS untouched.
+- **Stricter expiry sweep.** `EXPIRED_CLEANUP_GRACE_DAYS` (default 7, `-1` = off). A user is deleted only if it is active,
+  has auto cleanup on and mode "Delete in IONOS", has at least one DCD token and all are expired (not removed) longer than
+  the grace days, has no S3 key in the tool or live in IONOS, and the bucket check found no buckets. Otherwise it is skipped and logged.
+- Pages: users list, user page, create wizard, presets, account (adopt).
+
+### Changed
+- **Schema v2.** The first open of a workspace migrates it automatically and first saves
+  `workspace.db.pre-v2-<epoch ms>` next to the database. Each token becomes a user with one DCD token; nothing is deleted in IONOS.
+- Backups of older versions can still be restored; they are converted on restore.
+
+### Removed (breaking)
+- `/api/tokens` and its routes. Use `/api/users` (`/api/users/:id/tokens`, `/api/users/:id/s3keys`, `/api/users/:id/sync`).
+- The built-in templates (replaced by presets).
+
 ## 2.0.0 (2026-10-16)
 
 A major release: every user now has private data, and one user can manage several IONOS contracts.
