@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { getAccountUsers, deleteExternalUser } from '@/api/client';
 import type { AccountUser } from '@/api/client';
 import ConfirmDialog from '@/components/ConfirmDialog';
+import AdoptDialog from '@/components/AdoptDialog';
 import { cn, formatDate } from '@/lib/utils';
 import { toast } from 'sonner';
 import {
@@ -18,11 +19,14 @@ import {
   ExternalLink,
   Key,
   Info,
+  UserPlus,
+  Building2,
 } from 'lucide-react';
 
 export default function Account() {
   const queryClient = useQueryClient();
   const [deleteTarget, setDeleteTarget] = useState<AccountUser | null>(null);
+  const [adoptTarget, setAdoptTarget] = useState<AccountUser | null>(null);
 
   const { data: resp, isLoading, isError, error } = useQuery({
     queryKey: ['accountUsers'],
@@ -43,6 +47,7 @@ export default function Account() {
   const data = resp?.data;
   const adminUser = data?.users.find((u) => u.category === 'admin');
   const managedUsers = data?.users.filter((u) => u.category === 'managed') ?? [];
+  const elsewhereUsers = data?.users.filter((u) => u.category === 'managed_elsewhere') ?? [];
   const externalUsers = data?.users.filter((u) => u.category === 'external') ?? [];
 
   return (
@@ -58,10 +63,11 @@ export default function Account() {
 
       {/* Summary cards */}
       {data && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
           <SummaryCard icon={Users} label="Total Users" value={data.summary.total} color="text-gray-600" bg="bg-gray-50" />
           <SummaryCard icon={Shield} label="Admin" value={data.summary.admin} color="text-indigo-600" bg="bg-indigo-50" />
           <SummaryCard icon={CheckCircle2} label="Managed" value={data.summary.managed} color="text-green-600" bg="bg-green-50" />
+          <SummaryCard icon={Building2} label="Managed elsewhere" value={data.summary.managed_elsewhere} color="text-slate-600" bg="bg-slate-50" />
           <SummaryCard icon={AlertTriangle} label="External" value={data.summary.external} color="text-amber-600" bg="bg-amber-50" />
         </div>
       )}
@@ -147,7 +153,7 @@ export default function Account() {
                     <tr className="bg-gray-50 border-b border-gray-200">
                       <th className="text-left px-4 py-3 font-medium text-gray-500">User</th>
                       <th className="text-left px-4 py-3 font-medium text-gray-500">Email</th>
-                      <th className="text-left px-4 py-3 font-medium text-gray-500">Token</th>
+                      <th className="text-left px-4 py-3 font-medium text-gray-500">In this tool</th>
                       <th className="text-left px-4 py-3 font-medium text-gray-500">Status</th>
                       <th className="text-right px-4 py-3 font-medium text-gray-500">Actions</th>
                     </tr>
@@ -193,6 +199,48 @@ export default function Account() {
             </div>
           )}
 
+          {/* Managed by another Token Manager workspace (e.g. a colleague's): view only */}
+          {elsewhereUsers.length > 0 && (
+            <div>
+              <h2 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-slate-500" />
+                Managed Elsewhere ({elsewhereUsers.length})
+              </h2>
+              <p className="text-xs text-gray-500 mb-3">
+                Managed by another Token Manager workspace, for example a colleague's. You cannot adopt or delete them here.
+              </p>
+              <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-gray-50 border-b border-gray-200">
+                      <th className="text-left px-4 py-3 font-medium text-gray-500">User</th>
+                      <th className="text-left px-4 py-3 font-medium text-gray-500">Email</th>
+                      <th className="text-left px-4 py-3 font-medium text-gray-500">Active</th>
+                      <th className="text-left px-4 py-3 font-medium text-gray-500">Created</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {elsewhereUsers.map((u) => (
+                      <tr key={u.ionosUserId} className="hover:bg-gray-50 transition-colors">
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-block px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded text-xs font-medium whitespace-nowrap">Managed elsewhere</span>
+                            <span className="text-gray-900">{u.firstname} {u.lastname}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-gray-500 text-xs">{u.email}</td>
+                        <td className="px-4 py-3">
+                          {u.active ? <span className="text-green-600 text-xs">Yes</span> : <span className="text-gray-400 text-xs">No</span>}
+                        </td>
+                        <td className="px-4 py-3 text-gray-500 text-xs">{u.createdDate ? formatDate(u.createdDate) : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {/* External users */}
           {externalUsers.length > 0 ? (
             <div>
@@ -219,9 +267,6 @@ export default function Account() {
                             <span className="inline-block px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded text-xs font-medium">External</span>
                             <span className="text-gray-900">{u.firstname} {u.lastname}</span>
                           </div>
-                          {u.possiblyFormerManaged && (
-                            <p className="text-xs text-amber-600 mt-0.5 ml-[4.5rem]">Likely created by Token Manager</p>
-                          )}
                         </td>
                         <td className="px-4 py-3 text-gray-500 text-xs">{u.email}</td>
                         <td className="px-4 py-3">
@@ -234,21 +279,22 @@ export default function Account() {
                         <td className="px-4 py-3 text-gray-500 text-xs">
                           {u.createdDate ? formatDate(u.createdDate) : '—'}
                         </td>
-                        <td className="px-4 py-3 text-right">
-                          {u.possiblyFormerManaged ? (
-                            // The server refuses these: it may be a colleague's token user. Only DCD can remove it.
-                            <span className="text-xs text-gray-400" title="Created by the Token Manager, possibly by a colleague. Its owner revokes it, or remove it in DCD.">
-                              Remove in DCD
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => setDeleteTarget(u)}
-                              className="text-red-500 hover:text-red-700 p-1"
-                              title="Delete user from IONOS"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <button
+                            onClick={() => setAdoptTarget(u)}
+                            className="inline-flex items-center gap-1 px-2 py-1 mr-1 text-xs font-medium text-blue-600 hover:bg-blue-50 rounded"
+                            title="Manage this user with the tool"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            Adopt
+                          </button>
+                          <button
+                            onClick={() => setDeleteTarget(u)}
+                            className="text-red-500 hover:text-red-700 p-1 align-middle"
+                            title="Delete user from IONOS"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -327,6 +373,8 @@ export default function Account() {
           )}
         </>
       )}
+
+      <AdoptDialog user={adoptTarget} onClose={() => setAdoptTarget(null)} />
 
       <ConfirmDialog
         open={!!deleteTarget}

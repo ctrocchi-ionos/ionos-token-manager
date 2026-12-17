@@ -336,19 +336,6 @@ export async function deleteTemplate(id: string) {
   return request<{ message: string }>(`/templates/${id}`, { method: 'DELETE' });
 }
 
-// ── Resources ──
-
-export interface DatacenterInfo {
-  id: string;
-  name: string;
-  description: string | null;
-  location: string;
-}
-
-export async function listDatacenters() {
-  return request<DatacenterInfo[]>('/resources/datacenters');
-}
-
 // ── Current User ──
 
 export async function getMe() {
@@ -418,7 +405,6 @@ export interface AccountUser {
   managedTokenId?: string;
   managedTokenName?: string;
   managedTokenStatus?: string;
-  possiblyFormerManaged?: boolean;
   adminTokenStatus?: {
     expiresAt: string | null;
     daysRemaining: number;

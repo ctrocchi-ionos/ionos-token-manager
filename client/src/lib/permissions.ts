@@ -44,6 +44,23 @@ export const PERMISSION_GROUPS: Record<string, Record<string, string>> = {
   },
 };
 
+/** One plain line per right group: what it lets the user do. */
+export const GROUP_HINTS: Record<string, string> = {
+  'Compute & Infrastructure': 'Build and change servers, networks and IP addresses.',
+  'Storage & Backup': 'Use object storage, backups and file storage.',
+  'Databases': 'Create and manage managed databases.',
+  'Kubernetes & Containers': 'Run Kubernetes clusters and container registries.',
+  'Networking Services': 'DNS, CDN, VPN, API gateway and Nextcloud.',
+  'Observability & Security': 'Logs, monitoring, certificates, keys and IAM.',
+  'AI & ML': 'Use the AI Model Hub.',
+};
+
+/** Rights that reach far beyond one app: a warning shows when they are on. */
+export const RISKY_RIGHTS: Record<string, string> = {
+  createDataCenter: 'Can create new data centers (costs money).',
+  accessAndManageIamResources: 'Can manage users and access in IAM.',
+};
+
 export function getPermissionLabel(key: string): string {
   for (const group of Object.values(PERMISSION_GROUPS)) {
     if (key in group) return group[key];

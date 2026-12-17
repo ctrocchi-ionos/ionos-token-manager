@@ -67,7 +67,8 @@ export default function UserDetail() {
   const { data, isLoading, error } = useQuery({ queryKey: ['user', id], queryFn: () => getUser(id) });
   const user = data?.data;
   const { data: presetsResp } = useQuery({ queryKey: ['templates'], queryFn: () => listTemplates(), staleTime: 60_000 });
-  const presetName = user?.presetId ? presetsResp?.data?.find((p) => p.id === user.presetId)?.name ?? null : null;
+  const preset = user?.presetId ? presetsResp?.data?.find((p) => p.id === user.presetId) : undefined;
+  const presetName = preset?.name ?? null;
 
   const [editing, setEditing] = useState<'rights' | 'shares' | null>(null);
   const [showRights, setShowRights] = useState(false);
@@ -317,12 +318,7 @@ export default function UserDetail() {
       >
         {editing === 'shares' ? (
           <>
-            <ResourceBrowser value={draftShares} onChange={setDraftShares} />
-            {draftShares.some((s) => s.type !== 'datacenter') && (
-              <p className="text-xs text-gray-500">
-                Also shared, kept as is: {draftShares.filter((s) => s.type !== 'datacenter').map((s) => s.name || s.resourceId).join(' · ')}
-              </p>
-            )}
+            <ResourceBrowser value={draftShares} onChange={setDraftShares} viewOnly={preset?.viewOnlyShares} />
             <div className="flex justify-end gap-2">
               <button onClick={cancelEdit} disabled={busy} className={btnSecondary}>Cancel</button>
               <button onClick={() => access.mutate({ sharedResources: draftShares })} disabled={busy} className={btnPrimary}>

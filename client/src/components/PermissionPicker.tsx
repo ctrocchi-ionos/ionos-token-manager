@@ -1,4 +1,5 @@
-import { PERMISSION_GROUPS } from '@/lib/permissions';
+import { PERMISSION_GROUPS, GROUP_HINTS, RISKY_RIGHTS } from '@/lib/permissions';
+import { AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface PermissionPickerProps {
@@ -64,14 +65,17 @@ export default function PermissionPicker({ value, onChange, readOnly }: Permissi
 
           return (
             <div key={groupName} className="border border-gray-200 rounded-lg p-4 bg-white">
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="font-medium text-sm text-gray-700">{groupName}</h4>
+              <div className="flex items-start justify-between mb-3">
+                <div>
+                  <h4 className="font-medium text-sm text-gray-700">{groupName}</h4>
+                  {GROUP_HINTS[groupName] && <p className="text-xs text-gray-400">{GROUP_HINTS[groupName]}</p>}
+                </div>
                 {!readOnly && (
                   <button
                     type="button"
                     onClick={() => toggleGroup(keys)}
                     className={cn(
-                      'text-xs px-2 py-0.5 rounded',
+                      'text-xs px-2 py-0.5 rounded whitespace-nowrap shrink-0',
                       allEnabled
                         ? 'text-red-600 hover:bg-red-50'
                         : 'text-blue-600 hover:bg-blue-50',
@@ -83,22 +87,32 @@ export default function PermissionPicker({ value, onChange, readOnly }: Permissi
               </div>
               <div className="space-y-2">
                 {Object.entries(permissions).map(([key, label]) => (
-                  <label
-                    key={key}
-                    className={cn(
-                      'flex items-center gap-2 text-sm',
-                      readOnly ? 'cursor-default' : 'cursor-pointer',
+                  <div key={key}>
+                    <label
+                      className={cn(
+                        'flex items-center gap-2 text-sm',
+                        readOnly ? 'cursor-default' : 'cursor-pointer',
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={!!value[key]}
+                        onChange={() => togglePermission(key)}
+                        disabled={readOnly}
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span className={value[key] ? 'text-gray-900' : 'text-gray-500'}>{label}</span>
+                      {value[key] && RISKY_RIGHTS[key] && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-xs font-medium">
+                          <AlertTriangle className="w-3 h-3" />
+                          Warning
+                        </span>
+                      )}
+                    </label>
+                    {value[key] && RISKY_RIGHTS[key] && (
+                      <p className="ml-6 text-xs text-amber-700">{RISKY_RIGHTS[key]}</p>
                     )}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={!!value[key]}
-                      onChange={() => togglePermission(key)}
-                      disabled={readOnly}
-                      className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <span className={value[key] ? 'text-gray-900' : 'text-gray-500'}>{label}</span>
-                  </label>
+                  </div>
                 ))}
               </div>
             </div>
