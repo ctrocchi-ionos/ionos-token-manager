@@ -28,6 +28,14 @@ export async function listTokens(adminToken: string): Promise<IonosToken[]> {
   return resp.data.tokens ?? [];
 }
 
+export async function listTokensAsUser(email: string, password: string): Promise<IonosToken[]> {
+  const client = createClient();
+  const resp = await client.get<IonosTokenListResponse>('/tokens', {
+    headers: basicAuthHeaders(email, password),
+  });
+  return resp.data.tokens ?? [];
+}
+
 export async function deleteTokenAsUser(email: string, password: string, tokenId: string): Promise<void> {
   const client = createClient();
   await client.delete(`/tokens/${tokenId}`, {

@@ -123,6 +123,41 @@ export async function deleteGroup(adminToken: string, groupId: string): Promise<
   await waitForCompletion(resp, adminToken);
 }
 
+export async function getGroup(adminToken: string, groupId: string): Promise<IonosGroup> {
+  const client = createClient(adminToken);
+  const resp = await client.get<IonosGroup>(`/um/groups/${groupId}?depth=1`);
+  return resp.data;
+}
+
+export async function updateGroup(adminToken: string, groupId: string, name: string, permissions: PermissionFlags): Promise<void> {
+  const client = createClient(adminToken);
+  const resp = await client.put(`/um/groups/${groupId}`, {
+    properties: permissionsToGroupProperties(name, permissions),
+  });
+  await waitForCompletion(resp, adminToken);
+}
+
+/** User ids that are members of the group. */
+export async function listGroupUsers(adminToken: string, groupId: string): Promise<string[]> {
+  const client = createClient(adminToken);
+  const resp = await client.get<{ items?: Array<{ id: string }> }>(`/um/groups/${groupId}/users`);
+  return (resp.data.items ?? []).map((u) => u.id);
+}
+
+export async function listUserGroups(adminToken: string, userId: string): Promise<Array<{ id: string; name: string }>> {
+  const client = createClient(adminToken);
+  const resp = await client.get<{ items?: Array<{ id: string; properties?: { name?: string } }> }>(
+    `/um/users/${userId}/groups?depth=1`,
+  );
+  return (resp.data.items ?? []).map((g) => ({ id: g.id, name: g.properties?.name ?? '' }));
+}
+
+export async function removeUserFromGroup(adminToken: string, groupId: string, userId: string): Promise<void> {
+  const client = createClient(adminToken);
+  const resp = await client.delete(`/um/groups/${groupId}/users/${userId}`);
+  await waitForCompletion(resp, adminToken);
+}
+
 export async function addUserToGroup(adminToken: string, groupId: string, userId: string): Promise<void> {
   const client = createClient(adminToken);
   const resp = await client.post(`/um/groups/${groupId}/users`, { id: userId });
@@ -145,6 +180,73 @@ export async function shareResourceWithGroup(
   await waitForCompletion(resp, adminToken);
 }
 
+export async function listGroupShares(
+  adminToken: string,
+  groupId: string,
+): Promise<Array<{ resourceId: string; editPrivilege: boolean; sharePrivilege: boolean }>> {
+  const client = createClient(adminToken);
+  const resp = await client.get<{
+    items?: Array<{ id: string; properties?: { editPrivilege?: boolean; sharePrivilege?: boolean } }>;
+  }>(`/um/groups/${groupId}/shares?depth=1`);
+  return (resp.data.items ?? []).map((s) => ({
+    resourceId: s.id,
+    editPrivilege: s.properties?.editPrivilege === true,
+    sharePrivilege: s.properties?.sharePrivilege === true,
+  }));
+}
+
+export async function updateShare(
+  adminToken: string,
+  groupId: string,
+  resourceId: string,
+  editPrivilege: boolean,
+  sharePrivilege: boolean,
+): Promise<void> {
+  const client = createClient(adminToken);
+  const resp = await client.put(`/um/groups/${groupId}/shares/${resourceId}`, {
+    properties: { editPrivilege, sharePrivilege },
+  });
+  await waitForCompletion(resp, adminToken);
+}
+
+export async function unshareResource(adminToken: string, groupId: string, resourceId: string): Promise<void> {
+  const client = createClient(adminToken);
+  const resp = await client.delete(`/um/groups/${groupId}/shares/${resourceId}`);
+  await waitForCompletion(resp, adminToken);
+}
+
+// ── S3 keys ──
+
+export async function listS3Keys(adminToken: string, userId: string): Promise<Array<{ id: string; active: boolean }>> {
+  const client = createClient(adminToken);
+  const resp = await client.get<{ items?: Array<{ id: string; properties?: { active?: boolean } }> }>(
+    `/um/users/${userId}/s3keys?depth=1`,
+  );
+  return (resp.data.items ?? []).map((k) => ({ id: k.id, active: k.properties?.active === true }));
+}
+
+/** The secret key is only returned here, once. */
+export async function createS3Key(adminToken: string, userId: string): Promise<{ id: string; secretKey: string }> {
+  const client = createClient(adminToken);
+  const resp = await client.post(`/um/users/${userId}/s3keys`);
+  await waitForCompletion(resp, adminToken);
+  const secretKey = resp.data?.properties?.secretKey;
+  if (!resp.data?.id || !secretKey) throw new Error('Unexpected S3 key response from IONOS');
+  return { id: resp.data.id, secretKey };
+}
+
+export async function setS3KeyActive(adminToken: string, userId: string, keyId: string, active: boolean): Promise<void> {
+  const client = createClient(adminToken);
+  const resp = await client.put(`/um/users/${userId}/s3keys/${keyId}`, { properties: { active } });
+  await waitForCompletion(resp, adminToken);
+}
+
+export async function deleteS3Key(adminToken: string, userId: string, keyId: string): Promise<void> {
+  const client = createClient(adminToken);
+  const resp = await client.delete(`/um/users/${userId}/s3keys/${keyId}`);
+  await waitForCompletion(resp, adminToken);
+}
+
 // ── Resources ──
 
 export async function listDatacenters(adminToken: string): Promise<IonosDatacenter[]> {
@@ -153,3 +255,38 @@ export async function listDatacenters(adminToken: string): Promise<IonosDatacent
   return resp.data.items ?? [];
 }
 
+
+export type ShareableType = 'datacenter' | 'k8s' | 'ipblock' | 'snapshot';
+export interface ShareableResource { id: string; type: ShareableType; name: string; location?: string }
+
+const SHAREABLE_SOURCES: Array<{ type: ShareableType; path: string }> = [
+  { type: 'datacenter', path: '/datacenters?depth=1' },
+  { type: 'k8s', path: '/k8s?depth=1' },
+  { type: 'ipblock', path: '/ipblocks?depth=1' },
+  { type: 'snapshot', path: '/snapshots?depth=1' },
+];
+
+/** Resources that can be shared with a group. A type that fails to load is left out and named in `warnings`. */
+export async function listShareable(adminToken: string): Promise<{ items: ShareableResource[]; warnings: string[] }> {
+  const client = createClient(adminToken);
+  const results = await Promise.allSettled(
+    SHAREABLE_SOURCES.map((s) =>
+      client.get<{ items?: Array<{ id: string; properties?: { name?: string; location?: string } }> }>(s.path),
+    ),
+  );
+  const items: ShareableResource[] = [];
+  const warnings: string[] = [];
+  results.forEach((r, i) => {
+    const { type } = SHAREABLE_SOURCES[i];
+    if (r.status === 'rejected') {
+      warnings.push(`Could not load ${type} resources`);
+      return;
+    }
+    for (const it of r.value.data.items ?? []) {
+      const entry: ShareableResource = { id: it.id, type, name: it.properties?.name ?? it.id };
+      if (it.properties?.location) entry.location = it.properties.location;
+      items.push(entry);
+    }
+  });
+  return { items, warnings };
+}
