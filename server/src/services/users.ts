@@ -67,7 +67,7 @@ export function errMsg(err: unknown): string {
 }
 
 /** A rollback delete: 404 means it is already gone, which is what we want. */
-function gone(fn: () => Promise<void>): () => Promise<void> {
+export function gone(fn: () => Promise<void>): () => Promise<void> {
   return async () => {
     try {
       await fn();
@@ -81,7 +81,7 @@ function gone(fn: () => Promise<void>): () => Promise<void> {
  * Run an IONOS create. If IONOS accepted it but did not confirm it (202 that failed or timed out),
  * register the delete anyway, so nothing is left behind.
  */
-async function created<T>(create: () => Promise<T>, rollback: Rollback, name: string, del: (id: string) => Promise<void>): Promise<T> {
+export async function created<T>(create: () => Promise<T>, rollback: Rollback, name: string, del: (id: string) => Promise<void>): Promise<T> {
   try {
     return await create();
   } catch (err) {
@@ -118,7 +118,7 @@ function mustGetCredential(ws: Workspace, user: UserRow, credId: string): Creden
   return cred;
 }
 
-function cleanName(name: unknown): string {
+export function cleanName(name: unknown): string {
   const s = typeof name === 'string' ? name.trim() : '';
   if (!s) throw new ValidationError('Name is required');
   return s;

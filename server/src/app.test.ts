@@ -9,9 +9,22 @@ let ionosOverride: ((method: string, url: string) => { status: number; data?: un
 const calls = mockIonos((method, url) => {
   const over = ionosOverride?.(method, url);
   if (over) return over;
-  if (method === 'GET' && url.startsWith('/um/users/colleague-user')) {
-    return { status: 200, data: { id: 'colleague-user', properties: { email: 'tkn-abcd1234@c1000.tokenmanager.internal' } } };
+  // Contract 1000: alice's tool user "u" (group tm-…), a colleague's tkn- user, a user in a colleague's tm- group, a plain user.
+  const ionosUsers: Record<string, { email: string; groups: string[] }> = {
+    u: { email: 'e@c1000.tokenmanager.internal', groups: ['tm-secret-name-1234abcd'] },
+    'colleague-user': { email: 'tkn-abcd1234@c1000.tokenmanager.internal', groups: [] },
+    'tm-member': { email: 'jane@example.com', groups: ['devs', 'tm-x'] },
+    plain: { email: 'joe@example.com', groups: ['devs'] },
+    former: { email: 'tkn-0000beef@c1000.tokenmanager.internal', groups: ['tm-old-0000beef'] }, // alice stopped managing it
+  };
+  const userView = (id: string) => ({ id, properties: { email: ionosUsers[id].email, firstname: '', lastname: '', administrator: false, active: true } });
+  if (method === 'GET' && url === '/um/users?depth=1') return { status: 200, data: { items: Object.keys(ionosUsers).map(userView) } };
+  const m = url.match(/^\/um\/users\/([^/?]+)(\/groups)?\?depth=1$/);
+  if (method === 'GET' && m && ionosUsers[m[1]]) {
+    if (!m[2]) return { status: 200, data: userView(m[1]) };
+    return { status: 200, data: { items: ionosUsers[m[1]].groups.map((name, i) => ({ id: `${m[1]}-g${i}`, properties: { name } })) } };
   }
+  if (method === 'GET' && url === '/tokens') return { status: 200, data: { tokens: [] } };
   return { status: 200 };
 });
 const { createApp } = await import('./app.js');
@@ -30,6 +43,11 @@ users.insertUser(alice.db, {
   id: 'alice-token', account_id: aliceAcc, name: 'secret-name', description: null, ionos_user_id: 'u', ionos_group_id: 'g',
   email: 'e@c1000.tokenmanager.internal', password_enc: encryptWith(alice.key, 'pw'), permissions: '{}', shared_resources: '[]',
   preset_id: null, origin: 'created', delete_mode: 'delete_in_ionos', auto_cleanup: 1, status: 'active',
+});
+users.insertUser(alice.db, {
+  id: 'alice-former', account_id: aliceAcc, name: 'stopped', description: null, ionos_user_id: 'former', ionos_group_id: 'former-g0',
+  email: 'tkn-0000beef@c1000.tokenmanager.internal', password_enc: null, permissions: '{}', shared_resources: '[]',
+  preset_id: null, origin: 'created', delete_mode: 'keep_in_ionos', auto_cleanup: 1, status: 'deleted',
 });
 users.insertCredential(alice.db, {
   id: 'alice-token-cred', user_id: 'alice-token', kind: 'dcd_token', label: '', ionos_ref: 't', ttl_seconds: 60,
@@ -126,6 +144,54 @@ test("a colleague's token sub-user (same contract, other workspace) cannot be de
   const r = await call('/account/external-users/colleague-user', 'alice@ionos.com', { method: 'DELETE', account: aliceAcc });
   assert.equal(r.status, 403);
   assert.ok(!calls.some((c) => c.startsWith('DELETE /um/users/colleague-user')));
+});
+
+test("a user in a colleague's tm- group (normal email) cannot be deleted as 'external'", async () => {
+  const r = await call('/account/external-users/tm-member', 'alice@ionos.com', { method: 'DELETE', account: aliceAcc });
+  assert.equal(r.status, 403);
+  assert.equal((await r.json()).error.code, 'MANAGED_ELSEWHERE');
+  assert.ok(!calls.some((c) => c.startsWith('DELETE /um/users/tm-member')));
+});
+
+test('a plain external user can still be deleted', async () => {
+  const r = await call('/account/external-users/plain', 'alice@ionos.com', { method: 'DELETE', account: aliceAcc });
+  assert.equal(r.status, 200);
+  assert.ok(calls.includes('DELETE /um/users/plain'));
+});
+
+test('account users: managed here, managed elsewhere (tkn- email or tm- group), external; the same user is "managed elsewhere" for a colleague', async () => {
+  const categories = async (user: string, account: string) => {
+    const body = await (await call('/account/users', user, { account })).json();
+    return {
+      byId: Object.fromEntries(body.data.users.map((u: { ionosUserId: string; category: string }) => [u.ionosUserId, u.category])),
+      summary: body.data.summary,
+    };
+  };
+  const a = await categories('alice@ionos.com', aliceAcc);
+  assert.deepEqual(a.byId, {
+    u: 'managed', 'colleague-user': 'managed_elsewhere', 'tm-member': 'managed_elsewhere', plain: 'external', former: 'external',
+  });
+  assert.deepEqual(a.summary, { total: 5, admin: 0, managed: 1, managed_elsewhere: 2, external: 2 });
+
+  const dave = openWorkspace('dave@ionos.com');
+  const daveAcc = addTestAccount(dave, 1000);
+  const d = await categories('dave@ionos.com', daveAcc);
+  assert.deepEqual(d.byId, {
+    u: 'managed_elsewhere', 'colleague-user': 'managed_elsewhere', 'tm-member': 'managed_elsewhere', plain: 'external', former: 'managed_elsewhere',
+  });
+
+  // ...and dave cannot delete alice's user from his workspace.
+  const r = await call('/account/external-users/u', 'dave@ionos.com', { method: 'DELETE', account: daveAcc });
+  assert.equal(r.status, 403);
+  assert.ok(!calls.some((c) => c.startsWith('DELETE /um/users/u')));
+
+  // A user alice stopped managing: dave may not delete it, alice may.
+  const daveDel = await call('/account/external-users/former', 'dave@ionos.com', { method: 'DELETE', account: daveAcc });
+  assert.equal(daveDel.status, 403);
+  assert.ok(!calls.includes('DELETE /um/users/former'));
+  const aliceDel = await call('/account/external-users/former', 'alice@ionos.com', { method: 'DELETE', account: aliceAcc });
+  assert.equal(aliceDel.status, 200);
+  assert.ok(calls.includes('DELETE /um/users/former'));
 });
 
 test('backup and restore endpoints are gone', async () => {

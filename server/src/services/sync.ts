@@ -8,6 +8,7 @@ import * as ionosAuth from './ionos-auth.js';
 import * as ionosCloud from './ionos-cloud.js';
 import { decryptWith } from './crypto.js';
 import { userLockKey } from './user-lock.js';
+import { MANAGED_GROUP_PREFIXES } from './adopt.js';
 import {
   adminTokenFor, assertSoleMember, errMsg, giveOwnGroup, groupNameFor, isNotFound, mustGetActiveUser, parseJson,
   updateUserAccessLocked,
@@ -26,7 +27,6 @@ import type { DriftItem, SharedResource } from '../types/app.js';
 type Kind = DriftItem['kind'];
 type Action = 'accept' | 'reapply';
 
-const MANAGED_GROUP_PREFIXES = ['tm-', 'tkn-'];
 const FOUND_LABEL = 'found in IONOS';
 
 /** Where an accepted non-tm group name is kept, so the same name is not flagged again. */

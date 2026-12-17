@@ -4,6 +4,7 @@ import * as ionosAuth from '../services/ionos-auth.js';
 import * as q from '../workspace/queries.js';
 import { listCredentials, listUsers } from '../workspace/users-queries.js';
 import { getAccountAdminToken, toAccountResponse } from '../services/dcd-accounts.js';
+import { isManagedElsewhere, MANAGED_ELSEWHERE_MESSAGE } from '../services/adopt.js';
 import { decodeJwtPayload } from '../config.js';
 import { AppError } from '../middleware/error-handler.js';
 import { asyncHandler } from '../middleware/async-handler.js';
@@ -13,9 +14,28 @@ import { isoUtc } from '../lib/time.js';
 const router = Router();
 router.use(requireAccount);
 
-const emailPattern = /^tkn-.*@c\d+\.tokenmanager\.internal$/;
+/** Names of the user's IONOS groups. */
+async function groupNames(adminToken: string, ionosUserId: string): Promise<string[]> {
+  return (await ionosCloud.listUserGroups(adminToken, ionosUserId)).map((g) => g.name);
+}
 
-// List all IONOS sub-users of the selected DCD account, classified as admin / managed / external
+/**
+ * This workspace's rows for the account, split: `active` = managed here now; `former` = IONOS user ids
+ * it only has deleted rows for (e.g. after "stop managing"). Tool markers on a former user come from this
+ * workspace, so it is "external" here (adopt or delete again), never "managed elsewhere".
+ */
+function workspaceUsers(req: Request) {
+  const all = listUsers(req.ws.db, { accountId: req.account.id });
+  const active = all.filter((u) => u.status !== 'deleted');
+  const activeIds = new Set(active.map((u) => u.ionos_user_id));
+  const former = new Set(all.filter((u) => !activeIds.has(u.ionos_user_id)).map((u) => u.ionos_user_id));
+  return { active, former };
+}
+
+/**
+ * List all IONOS sub-users of the selected DCD account, classified as admin / managed (in this workspace) /
+ * managed_elsewhere (by a Token Manager workspace, e.g. a colleague's: no adopt, no delete) / external.
+ */
 router.get('/users', asyncHandler(async (req: Request, res: Response) => {
   const adminToken = getAccountAdminToken(req.ws, req.account.id);
   const account = q.getAccount(req.ws.db, req.account.id)!;
@@ -27,9 +47,17 @@ router.get('/users', asyncHandler(async (req: Request, res: Response) => {
     ionosCloud.listUsers(adminToken),
     ionosAuth.listTokens(adminToken),
   ]);
-  const managedUsers = listUsers(req.ws.db, { accountId: req.account.id });
+  const { active: managedUsers, former } = workspaceUsers(req);
 
   const managedByUserId = new Map(managedUsers.map((t) => [t.ionos_user_id, { id: t.id, name: t.name, status: t.status }]));
+
+  // Group names are only needed for users that are neither the admin nor managed here.
+  const elsewhere = new Set<string>();
+  await Promise.all(ionosUsers
+    .filter((u) => u.id !== adminUserId && !managedByUserId.has(u.id) && !former.has(u.id))
+    .map(async (u) => {
+      if (isManagedElsewhere(u.properties.email, await groupNames(adminToken, u.id))) elsewhere.add(u.id);
+    }));
 
   const users = ionosUsers.map((u) => {
     const isAdmin = u.id === adminUserId;
@@ -53,22 +81,23 @@ router.get('/users', asyncHandler(async (req: Request, res: Response) => {
           }
         : managed
           ? { category: 'managed' as const, managedTokenId: managed.id, managedTokenName: managed.name, managedTokenStatus: managed.status }
-          : { category: 'external' as const, possiblyFormerManaged: emailPattern.test(u.properties.email) }),
+          : { category: elsewhere.has(u.id) ? 'managed_elsewhere' as const : 'external' as const }),
     };
   });
 
-  const order = { admin: 0, managed: 1, external: 2 };
+  const order = { admin: 0, managed: 1, managed_elsewhere: 2, external: 3 };
   users.sort((a, b) => order[a.category] - order[b.category]);
 
   const summary = {
     total: users.length,
     admin: users.filter((u) => u.category === 'admin').length,
     managed: users.filter((u) => u.category === 'managed').length,
+    managed_elsewhere: users.filter((u) => u.category === 'managed_elsewhere').length,
     external: users.filter((u) => u.category === 'external').length,
   };
 
   // Admin-account tokens not used by this tool
-  const managedIonosTokenIds = new Set(managedUsers.flatMap((u) => listCredentials(req.ws.db, u.id))
+  const managedIonosTokenIds = new Set(listUsers(req.ws.db, { accountId: req.account.id }).flatMap((u) => listCredentials(req.ws.db, u.id))
     .filter((c) => c.kind === 'dcd_token').map((c) => c.ionos_ref));
   const orphanTokens = ionosTokens
     .filter((t) => t.id !== account.token_id && !managedIonosTokenIds.has(t.id))
@@ -92,17 +121,15 @@ router.delete('/external-users/:userId', asyncHandler(async (req: Request, res: 
   if (userId === decodeJwtPayload(adminToken).identity.uuid) {
     throw new AppError('Cannot delete the admin user', 'FORBIDDEN', 403);
   }
-  if (listUsers(req.ws.db, { accountId: req.account.id }).some((u) => u.ionos_user_id === userId)) {
-    throw new AppError('This is a managed user. Delete it from the Dashboard instead.', 'VALIDATION_ERROR', 400);
+  const { active, former } = workspaceUsers(req);
+  if (active.some((u) => u.ionos_user_id === userId)) {
+    throw new AppError('This is a managed user. Delete it from its user page instead.', 'VALIDATION_ERROR', 400);
   }
-  // Colleagues sharing a contract each have a private workspace, so their token users look
-  // "external" here. Never let one user delete another user's token sub-user.
+  // Colleagues sharing a contract each have a private workspace, so their users are not "managed" here.
+  // Never let one workspace delete a user another one manages (tkn- email or tm-/tkn- group).
   const target = await ionosCloud.getUser(adminToken, userId);
-  if (emailPattern.test(target.properties.email)) {
-    throw new AppError(
-      'This user was created by the Token Manager (possibly by a colleague). Its owner must revoke it from their dashboard.',
-      'FORBIDDEN', 403,
-    );
+  if (!former.has(userId) && isManagedElsewhere(target.properties.email, await groupNames(adminToken, userId))) {
+    throw new AppError(MANAGED_ELSEWHERE_MESSAGE, 'MANAGED_ELSEWHERE', 403);
   }
   await ionosCloud.deleteUser(adminToken, userId);
   q.insertAuditLog(req.ws.db, { action: 'account.delete_external_user', accountId: req.account.id, entityType: 'user', entityId: userId });
