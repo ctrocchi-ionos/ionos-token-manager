@@ -130,3 +130,30 @@ export function buildSingleUserDb(path: string, key: Buffer): void {
   db.prepare('INSERT INTO admin_token_state (id, current_token_enc) VALUES (1, ?)').run(encryptWith(key, LEGACY_SOLO_ADMIN));
   db.close();
 }
+
+/** Workspace schema v1 exactly as shipped in 2.0.0 (git 74cff56:server/src/workspace/schema.ts). */
+export const V1_WORKSPACE_SQL = [
+  `CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE TABLE workspace_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  `CREATE TABLE dcd_accounts (
+    id TEXT PRIMARY KEY, label TEXT NOT NULL, contract_number INTEGER NOT NULL UNIQUE, admin_user_id TEXT, token_enc TEXT,
+    token_id TEXT, issued_at TEXT, expires_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE TABLE managed_tokens (
+    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES dcd_accounts(id), name TEXT NOT NULL, description TEXT,
+    ionos_token_id TEXT, ionos_user_id TEXT NOT NULL, ionos_group_id TEXT NOT NULL, sub_user_email TEXT NOT NULL,
+    sub_user_password_enc TEXT NOT NULL, permissions TEXT NOT NULL, shared_resources TEXT NOT NULL DEFAULT '[]', template_id TEXT,
+    ttl_seconds INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), expires_at TEXT NOT NULL,
+    last_regenerated_at TEXT, cleaned_up_at TEXT, status TEXT NOT NULL DEFAULT 'active', cleanup_on_delete INTEGER NOT NULL DEFAULT 1)`,
+  `CREATE INDEX idx_tokens_account ON managed_tokens(account_id, status)`,
+  `CREATE INDEX idx_tokens_expires ON managed_tokens(expires_at)`,
+  `CREATE TABLE permission_templates (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT, permissions TEXT NOT NULL,
+    shared_resource_types TEXT NOT NULL DEFAULT '[]', is_builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE TABLE audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id TEXT, details TEXT,
+    success INTEGER NOT NULL DEFAULT 1, error_message TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE INDEX idx_audit_created ON audit_log(created_at)`,
+  `CREATE INDEX idx_audit_action ON audit_log(action)`,
+];

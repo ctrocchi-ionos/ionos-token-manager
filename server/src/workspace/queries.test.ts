@@ -49,15 +49,6 @@ test.skip('markExpiredTokens only touches the given account', () => {
   assert.equal(q.getManagedTokenById(db, 'old2')!.status, 'active');
 });
 
-// replaced in Task 12
-test.skip('tokens holding IONOS access: active, or expired with cleanup pending', () => {
-  // acc-1 has t1 (active) and old1 (expired, cleanup on, not cleaned) -> 2
-  assert.equal(q.countTokensHoldingIonosAccess(db, 'acc-1'), 2);
-  q.updateManagedTokenStatus(db, 't1', 'revoked');
-  q.markTokenCleanedUp(db, 'old1');
-  assert.equal(q.countTokensHoldingIonosAccess(db, 'acc-1'), 0);
-});
-
 test('deleteAccount removes the account and its users and credentials', () => {
   const user = (id: string, accountId: string) => users.insertUser(db, {
     id, account_id: accountId, name: id, description: null, ionos_user_id: `u-${id}`, ionos_group_id: `g-${id}`, email: `${id}@x`,
@@ -72,16 +63,6 @@ test('deleteAccount removes the account and its users and credentials', () => {
   assert.equal(users.getUser(db, 'du1'), undefined);
   assert.equal(users.getCredential(db, 'dc1'), undefined);
   assert.ok(users.getUser(db, 'du2'));
-});
-
-// replaced in Task 12
-test.skip('cleanup due list respects grace days and cleanup flag', () => {
-  token('due', 'acc-2', { expires_at: ago(10), status: 'expired' });
-  token('recent', 'acc-2', { expires_at: ago(1), status: 'expired' });
-  token('keep', 'acc-2', { expires_at: ago(30), status: 'expired', cleanup_on_delete: 0 });
-  // 'old2' expired only 1 day ago, so it is not due yet at a 7-day grace
-  const due = q.getTokensDueForCleanup(db, 7).map((t) => t.id).sort();
-  assert.deepEqual(due, ['due']);
 });
 
 test('audit log filters by account', () => {

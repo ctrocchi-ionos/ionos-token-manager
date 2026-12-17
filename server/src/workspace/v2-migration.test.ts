@@ -4,38 +4,12 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync } from 'fs';
 import { join } from 'path';
 import Database from 'better-sqlite3';
+import { V1_WORKSPACE_SQL as V1_SQL } from '../test-helpers.js';
 
 const reg = await import('./registry.js');
 const { config } = await import('../config.js');
 const { deriveWorkspaceKey, encryptWith, decryptWith } = await import('../services/crypto.js');
 const u = await import('./users-queries.js');
-
-// Schema v1 exactly as shipped in 2.0.0 (git 74cff56:server/src/workspace/schema.ts)
-const V1_SQL = [
-  `CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))`,
-  `CREATE TABLE workspace_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
-  `CREATE TABLE dcd_accounts (
-    id TEXT PRIMARY KEY, label TEXT NOT NULL, contract_number INTEGER NOT NULL UNIQUE, admin_user_id TEXT, token_enc TEXT,
-    token_id TEXT, issued_at TEXT, expires_at TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
-  `CREATE TABLE managed_tokens (
-    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES dcd_accounts(id), name TEXT NOT NULL, description TEXT,
-    ionos_token_id TEXT, ionos_user_id TEXT NOT NULL, ionos_group_id TEXT NOT NULL, sub_user_email TEXT NOT NULL,
-    sub_user_password_enc TEXT NOT NULL, permissions TEXT NOT NULL, shared_resources TEXT NOT NULL DEFAULT '[]', template_id TEXT,
-    ttl_seconds INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), expires_at TEXT NOT NULL,
-    last_regenerated_at TEXT, cleaned_up_at TEXT, status TEXT NOT NULL DEFAULT 'active', cleanup_on_delete INTEGER NOT NULL DEFAULT 1)`,
-  `CREATE INDEX idx_tokens_account ON managed_tokens(account_id, status)`,
-  `CREATE INDEX idx_tokens_expires ON managed_tokens(expires_at)`,
-  `CREATE TABLE permission_templates (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT, permissions TEXT NOT NULL,
-    shared_resource_types TEXT NOT NULL DEFAULT '[]', is_builtin INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
-  `CREATE TABLE audit_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT, action TEXT NOT NULL, entity_type TEXT, entity_id TEXT, details TEXT,
-    success INTEGER NOT NULL DEFAULT 1, error_message TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
-  `CREATE INDEX idx_audit_created ON audit_log(created_at)`,
-  `CREATE INDEX idx_audit_action ON audit_log(action)`,
-];
 
 const EMAIL = 'v1owner@ionos.com';
 const id = reg.workspaceIdFor(EMAIL);
@@ -68,12 +42,12 @@ function buildV1(): void {
     pw: encryptWith(key, `pw-${o.id}`), perms: '{"createK8sCluster":true}', shares: '[]', tpl: null, exp: FUTURE,
     regen: null, cleaned: null, status: 'active', cleanup: 1, name: String(o.id), ...o,
   });
-  row({ id: 'a-active', regen: '2026-09-01 09:00:00' });
+  row({ id: 'a-active', regen: '2026-09-01 09:00:00', tpl: 'ct' });
   row({ id: 'b-imported', kid: null, name: 'imported-app', description: 'Imported by hand. S3 key AKIA… exists.', perms: '{}', shares: SHARES, cleanup: 0, email: 'someone@example.com' });
   row({ id: 'c-revoked-on', status: 'revoked' });
   row({ id: 'd-revoked-off', status: 'revoked', cleanup: 0 });
   row({ id: 'e-cleaned', status: 'expired', exp: PAST, cleaned: '2026-02-01 00:00:00' });
-  row({ id: 'f-expired', status: 'expired', exp: PAST });
+  row({ id: 'f-expired', status: 'expired', exp: PAST, tpl: 'bt' });
   db.prepare("INSERT INTO permission_templates (id, name, permissions, is_builtin) VALUES ('bt', 'S3 Only', '{}', 1)").run();
   db.prepare("INSERT INTO permission_templates (id, name, permissions, is_builtin) VALUES ('ct', 'My custom', '{\"s3Privilege\":true}', 0)").run();
   db.close();
@@ -151,6 +125,8 @@ test('(g) managed_tokens gone, built-in templates gone, custom template kept', (
   assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'managed_tokens'").get(), undefined);
   const tpls = db.prepare('SELECT id FROM permission_templates ORDER BY id').all() as Array<{ id: string }>;
   assert.deepEqual(tpls.map((t) => t.id), ['ct']);
+  assert.equal(u.getUser(db, 'a-active')!.preset_id, 'ct', 'a custom template link is kept');
+  assert.equal(u.getUser(db, 'f-expired')!.preset_id, null, 'a built-in template link is dropped');
   assert.equal((db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v, 2);
 });
 

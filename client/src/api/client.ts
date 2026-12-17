@@ -286,7 +286,7 @@ export async function removeDcdAccount(id: string) {
 export interface RestoreResult {
   format: 'workspace' | 'legacy';
   accounts: number;
-  tokens: number;
+  users: number;
   templates: number;
   skipped: number;
 }

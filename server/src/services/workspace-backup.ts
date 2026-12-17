@@ -10,12 +10,14 @@ import {
 } from '../workspace/migrate-legacy.js';
 import * as q from '../workspace/queries.js';
 import { normalizeEmail, type Workspace } from '../workspace/registry.js';
-import type { AccountRow, AuditRow, TemplateRow, TokenRow } from '../workspace/types.js';
+import * as users from '../workspace/users-queries.js';
+import type { AccountRow, AuditRow, CredentialRow, TemplateRow, TokenRow, UserRow } from '../workspace/types.js';
+import { builtinTemplateIds, importV1TokenRow } from '../workspace/v1-convert.js';
 
 export interface RestoreResult {
   format: 'workspace' | 'legacy';
   accounts: number;
-  tokens: number;
+  users: number;
   templates: number;
   skipped: number;
 }
@@ -30,7 +32,8 @@ export async function snapshotWorkspace(ws: Workspace): Promise<{ dir: string; f
 
 /** Remove everything the user owns (built-in templates and the legacy_migrated flag stay). Only called inside a restore transaction. */
 function wipeWorkspace(ws: Workspace): void {
-  ws.db.prepare('DELETE FROM managed_tokens').run();
+  ws.db.prepare('DELETE FROM user_credentials').run();
+  ws.db.prepare('DELETE FROM managed_users').run();
   ws.db.prepare('DELETE FROM dcd_accounts').run();
   ws.db.prepare('DELETE FROM permission_templates WHERE is_builtin = 0').run();
   ws.db.prepare('DELETE FROM audit_log').run();
@@ -42,22 +45,24 @@ function countCustomTemplates(ws: Workspace): number {
 
 /** Only real tables are read from an uploaded file: a view with the same name could run an endless query. */
 function requireTables(up: Database.Database, names: string[]): void {
-  if (names.some((n) => !hasTable(up, n))) throw new ValidationError('This file is damaged or is not a Token Manager backup.');
+  if (names.some((n) => !hasTable(up, n))) throw damaged();
 }
 
+const damaged = () => new ValidationError('This file is damaged or is not a Token Manager backup.');
+
 /**
- * Run inside the restore transaction, after the import: a token whose IONOS sub-user still exists must not lose
+ * Run inside the restore transaction, after the import: a user who still exists in IONOS must not lose
  * its row, or nothing in the app could ever remove that IONOS user again. Throwing rolls the whole restore back.
  */
-function refuseOrphans(ws: Workspace, live: Array<{ id: string; name: string }>): void {
-  const lost = live.filter((t) => !q.getManagedTokenById(ws.db, t.id));
+function refuseOrphans(ws: Workspace, live: LiveUsers): void {
+  const lost = live.filter((u) => !users.getUser(ws.db, u.id));
   if (lost.length === 0) return;
-  const names = lost.slice(0, 5).map((t) => t.name).join(', ') + (lost.length > 5 ? `, and ${lost.length - 5} more` : '');
+  const names = lost.slice(0, 5).map((u) => u.name).join(', ') + (lost.length > 5 ? `, and ${lost.length - 5} more` : '');
   throw new AppError(
-    `This backup does not contain ${lost.length} token(s) that still have a live IONOS user (${names}). `
-      + 'Revoke them on the dashboard first, otherwise their IONOS users would stay behind and could no longer be removed from this app. '
+    `This backup does not contain ${lost.length} user(s) that still exist in IONOS (${names}). `
+      + 'Delete them on the Users page first, otherwise their IONOS users would stay behind and could no longer be removed from this app. '
       + 'Nothing was changed.',
-    'RESTORE_WOULD_ORPHAN', 409, { tokens: lost },
+    'RESTORE_WOULD_ORPHAN', 409, { users: lost },
   );
 }
 
@@ -68,26 +73,60 @@ const restoreFailed = (err: unknown) =>
 
 /** The import runs inside the caller's try/catch; the returned function builds the result after the commit, outside it. */
 type Finish = () => RestoreResult;
-type LiveTokens = Array<{ id: string; name: string }>;
+type LiveUsers = Array<{ id: string; name: string }>;
+type Reencrypt = (v: string) => string;
 
-function restoreFromWorkspaceBackup(ws: Workspace, up: Database.Database, key: Buffer, live: LiveTokens): Finish {
-  requireTables(up, ['workspace_meta', 'schema_version', 'dcd_accounts', 'managed_tokens', 'permission_templates', 'audit_log']);
+/** The users of a workspace backup, read up front; `insert` runs inside the restore transaction. */
+interface UserImport { count: number; insert: (reencrypt: Reencrypt) => void }
+
+/** Schema v2 backup: users and credentials are copied as they are (passwords re-encrypted). */
+function readV2Users(ws: Workspace, up: Database.Database): UserImport {
+  requireTables(up, ['managed_users', 'user_credentials']);
+  const rows = up.prepare('SELECT * FROM managed_users').all() as UserRow[];
+  const creds = up.prepare('SELECT * FROM user_credentials').all() as CredentialRow[];
+  return {
+    count: rows.length,
+    insert: (reencrypt) => {
+      for (const u of rows) users.insertUserRow(ws.db, { ...u, password_enc: u.password_enc ? reencrypt(u.password_enc) : null });
+      for (const c of creds) users.insertCredentialRow(ws.db, c);
+    },
+  };
+}
+
+/** Schema v1 backup (app 2.0.0): each token row becomes a user plus its DCD token, as the v2 schema migration does. */
+function readV1Users(ws: Workspace, up: Database.Database): UserImport {
+  requireTables(up, ['managed_tokens']);
+  const tokens = up.prepare('SELECT * FROM managed_tokens').all() as TokenRow[];
+  const builtinTemplates = builtinTemplateIds(up);
+  return {
+    count: tokens.length,
+    insert: (reencrypt) => {
+      for (const t of tokens) {
+        importV1TokenRow(ws.db, { ...t, sub_user_password_enc: reencrypt(t.sub_user_password_enc) }, { builtinTemplates });
+      }
+    },
+  };
+}
+
+function restoreFromWorkspaceBackup(ws: Workspace, up: Database.Database, key: Buffer, live: LiveUsers): Finish {
+  requireTables(up, ['workspace_meta', 'schema_version', 'dcd_accounts', 'permission_templates', 'audit_log']);
   const owner = q.readOwner(up);
   if (!owner || normalizeEmail(owner) !== ws.email) throw new AppError('This backup belongs to another user.', 'FORBIDDEN', 403);
   const version = (up.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number | null }).v ?? 0;
   if (version > WORKSPACE_SCHEMA_VERSION) {
     throw new ValidationError('This backup comes from a newer version of the app. Update this copy first.');
   }
-  // When WORKSPACE_SCHEMA_VERSION goes above 1, map older backups' columns here.
+  // One reader per schema version; a new version adds its own and maps older backups here.
+  if (version < 1) throw damaged(); // no version recorded
+  const userImport = version === 1 ? readV1Users(ws, up) : readV2Users(ws, up);
 
   const sample = q.sampleSecret(up);
   if (sample) {
     try { decryptWith(key, sample); } catch { throw wrongKey(); }
   }
 
-  const reencrypt = (v: string) => encryptWith(ws.key, decryptWith(key, v));
+  const reencrypt: Reencrypt = (v) => encryptWith(ws.key, decryptWith(key, v));
   const accounts = up.prepare('SELECT * FROM dcd_accounts').all() as AccountRow[];
-  const tokens = up.prepare('SELECT * FROM managed_tokens').all() as TokenRow[];
   const templates = up.prepare('SELECT * FROM permission_templates WHERE is_builtin = 0').all() as TemplateRow[];
   const audit = up.prepare('SELECT * FROM audit_log ORDER BY id').all() as AuditRow[];
 
@@ -95,7 +134,7 @@ function restoreFromWorkspaceBackup(ws: Workspace, up: Database.Database, key: B
     ws.db.transaction(() => {
       wipeWorkspace(ws);
       for (const a of accounts) q.insertAccountRow(ws.db, { ...a, token_enc: a.token_enc ? reencrypt(a.token_enc) : null });
-      for (const t of tokens) q.insertTokenRow(ws.db, { ...t, sub_user_password_enc: reencrypt(t.sub_user_password_enc) });
+      userImport.insert(reencrypt);
       for (const t of templates) q.insertTemplateRow(ws.db, t, { orIgnore: true });
       for (const e of audit) q.insertAuditRow(ws.db, e);
       refuseOrphans(ws, live);
@@ -104,11 +143,11 @@ function restoreFromWorkspaceBackup(ws: Workspace, up: Database.Database, key: B
     if (err instanceof AppError) throw err;
     throw restoreFailed(err);
   }
-  return () => ({ format: 'workspace', accounts: accounts.length, tokens: tokens.length, templates: templates.length, skipped: 0 });
+  return () => ({ format: 'workspace', accounts: accounts.length, users: userImport.count, templates: templates.length, skipped: 0 });
 }
 
 /** A backup made by the old single-database app (whole database + master key): import only the caller's rows. */
-function restoreFromLegacyBackup(ws: Workspace, up: Database.Database, key: Buffer, live: LiveTokens): Finish {
+function restoreFromLegacyBackup(ws: Workspace, up: Database.Database, key: Buffer, live: LiveUsers): Finish {
   requireTables(up, ['managed_tokens', 'permission_templates']);
   if (!hasColumn(up, 'managed_tokens', 'owner_email')) {
     throw new ValidationError('This backup is from a very old version and cannot be restored.');
@@ -124,7 +163,7 @@ function restoreFromLegacyBackup(ws: Workspace, up: Database.Database, key: Buff
   }
   try { assertKeyWorks(up, key); } catch { throw wrongKey(); }
 
-  let counts = { tokens: 0, skipped: 0 };
+  let counts = { tokens: 0, skipped: 0 }; // migrateOwner counts v1 token rows: each became one user
   try {
     ws.db.transaction(() => {
       wipeWorkspace(ws);
@@ -137,7 +176,7 @@ function restoreFromLegacyBackup(ws: Workspace, up: Database.Database, key: Buff
     if (err instanceof AppError) throw err;
     throw restoreFailed(err);
   }
-  return () => ({ format: 'legacy', accounts: q.listAccounts(ws.db).length, tokens: counts.tokens, templates: countCustomTemplates(ws), skipped: counts.skipped });
+  return () => ({ format: 'legacy', accounts: q.listAccounts(ws.db).length, users: counts.tokens, templates: countCustomTemplates(ws), skipped: counts.skipped });
 }
 
 /** Replace the user's data with a backup (made on any copy of the app). Refuses, changing nothing, when anything is off. */
@@ -159,8 +198,8 @@ export function restoreWorkspace(ws: Workspace, file: Buffer, keyHex: string): R
       throw new ValidationError('This is not a Token Manager backup file.');
     }
 
-    // Tokens whose IONOS user still exists right now: the restore must keep a row for each of them
-    const live = q.listTokensHoldingIonosAccess(ws.db);
+    // Users who still exist in IONOS right now: the restore must keep a row for each of them
+    const live = users.listUsersHoldingIonosAccess(ws.db);
     let finish: Finish;
     try {
       if (hasTable(up, 'workspace_meta')) finish = restoreFromWorkspaceBackup(ws, up, key, live);
@@ -170,7 +209,7 @@ export function restoreWorkspace(ws: Workspace, file: Buffer, keyHex: string): R
       if (err instanceof AppError) throw err;
       console.warn('[Restore] Unexpected error while reading or importing a backup:', err);
       // A database that looks like ours but is missing tables or columns (damaged or hand-made)
-      throw new ValidationError('This file is damaged or is not a Token Manager backup.');
+      throw damaged();
     }
 
     const result = finish();

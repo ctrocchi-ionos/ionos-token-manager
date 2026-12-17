@@ -44,19 +44,6 @@ export function renameAccount(db: DB, id: string, label: string): void {
   db.prepare("UPDATE dcd_accounts SET label = ?, updated_at = datetime('now') WHERE id = ?").run(label, id);
 }
 
-/** Tokens whose IONOS sub-user still exists: active, or expired but not cleaned up yet. */
-const HOLDS_IONOS_ACCESS = "(status = 'active' OR (status = 'expired' AND cleanup_on_delete = 1 AND cleaned_up_at IS NULL))";
-
-export function countTokensHoldingIonosAccess(db: DB, accountId: string): number {
-  return (db.prepare(`SELECT COUNT(*) AS c FROM managed_tokens WHERE account_id = ? AND ${HOLDS_IONOS_ACCESS}`)
-    .get(accountId) as { c: number }).c;
-}
-
-/** Every token in the workspace whose IONOS sub-user still exists (same rule as above, all accounts). */
-export function listTokensHoldingIonosAccess(db: DB): Array<{ id: string; name: string }> {
-  return db.prepare(`SELECT id, name FROM managed_tokens WHERE ${HOLDS_IONOS_ACCESS} ORDER BY created_at`).all() as Array<{ id: string; name: string }>;
-}
-
 export function deleteAccount(db: DB, id: string): void {
   db.transaction(() => {
     db.prepare('DELETE FROM user_credentials WHERE user_id IN (SELECT id FROM managed_users WHERE account_id = ?)').run(id);
@@ -84,17 +71,6 @@ export function insertManagedToken(db: DB, t: NewTokenRow): void {
     .run(t.id, t.account_id, t.name, t.description, t.ionos_token_id, t.ionos_user_id, t.ionos_group_id,
       t.sub_user_email, t.sub_user_password_enc, t.permissions, t.shared_resources, t.template_id,
       t.ttl_seconds, t.expires_at, t.status, t.cleanup_on_delete);
-}
-
-/** Insert a complete token row, keeping its original timestamps (migration and restore). */
-export function insertTokenRow(db: DB, t: TokenRow, opts: { orIgnore?: boolean } = {}): void {
-  db.prepare(`INSERT ${opts.orIgnore ? 'OR IGNORE ' : ''}INTO managed_tokens (id, account_id, name, description, ionos_token_id,
-      ionos_user_id, ionos_group_id, sub_user_email, sub_user_password_enc, permissions, shared_resources, template_id,
-      ttl_seconds, created_at, expires_at, last_regenerated_at, cleaned_up_at, status, cleanup_on_delete)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(t.id, t.account_id, t.name, t.description, t.ionos_token_id, t.ionos_user_id, t.ionos_group_id,
-      t.sub_user_email, t.sub_user_password_enc, t.permissions, t.shared_resources, t.template_id,
-      t.ttl_seconds, t.created_at, t.expires_at, t.last_regenerated_at, t.cleaned_up_at, t.status, t.cleanup_on_delete);
 }
 
 export function getManagedTokenById(db: DB, id: string): TokenRow | undefined {
@@ -161,20 +137,6 @@ export function getTokenStats(db: DB, accountId: string): { active: number; expi
     revoked: count("AND status = 'revoked'"),
     total: count(''),
   };
-}
-
-const DUE_FOR_CLEANUP = `status IN ('active', 'expired') AND cleanup_on_delete = 1 AND cleaned_up_at IS NULL
-  AND datetime(expires_at) <= datetime('now', ?)`;
-const graceModifier = (graceDays: number) => `-${Math.max(0, Math.floor(graceDays))} days`;
-
-/** Expired tokens whose IONOS user/group still exist and have been expired longer than graceDays. */
-export function getTokensDueForCleanup(db: DB, graceDays: number): TokenRow[] {
-  return db.prepare(`SELECT * FROM managed_tokens WHERE ${DUE_FOR_CLEANUP}`).all(graceModifier(graceDays)) as TokenRow[];
-}
-
-/** The same rule for one token, read now (it may have been regenerated or revoked since the list was read). */
-export function getTokenIfDueForCleanup(db: DB, id: string, graceDays: number): TokenRow | undefined {
-  return db.prepare(`SELECT * FROM managed_tokens WHERE id = ? AND ${DUE_FOR_CLEANUP}`).get(id, graceModifier(graceDays)) as TokenRow | undefined;
 }
 
 export function markTokenCleanedUp(db: DB, id: string): void {

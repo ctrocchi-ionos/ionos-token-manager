@@ -8,9 +8,9 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 const fileCls = 'block text-sm text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border file:border-gray-300 file:text-sm file:bg-white hover:file:bg-gray-50 cursor-pointer';
 
 function restoredMessage(r: RestoreResult | undefined): string {
-  const base = `Restored ${r?.accounts ?? 0} DCD account(s) and ${r?.tokens ?? 0} token(s)`;
+  const base = `Restored ${r?.accounts ?? 0} DCD account(s) and ${r?.users ?? 0} user(s)`;
   if (!r?.skipped) return base;
-  return `${base}. ${r.skipped} token(s) in the backup could not be imported; their IONOS users are not managed by this app.`;
+  return `${base}. ${r.skipped} user(s) in the backup could not be imported; their IONOS users are not managed by this app.`;
 }
 
 /**

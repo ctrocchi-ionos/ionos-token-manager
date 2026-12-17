@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { importV1TokenRow } from './v1-convert.js';
+import { builtinTemplateIds, importV1TokenRow } from './v1-convert.js';
 import type { TokenRow } from './types.js';
 
 export const WORKSPACE_SCHEMA_VERSION = 2;
@@ -107,12 +107,12 @@ const MIGRATIONS: Record<number, Step[]> = {
     )`,
     `CREATE INDEX idx_credentials_user ON user_credentials(user_id)`,
     `CREATE INDEX idx_credentials_expires ON user_credentials(expires_at)`,
+    // A migrated user must not point at a built-in template: those are deleted below
     (db) => {
-      for (const row of db.prepare('SELECT * FROM managed_tokens').all() as TokenRow[]) importV1TokenRow(db, row);
+      const builtinTemplates = builtinTemplateIds(db);
+      for (const row of db.prepare('SELECT * FROM managed_tokens').all() as TokenRow[]) importV1TokenRow(db, row, { builtinTemplates });
     },
     `DROP TABLE managed_tokens`,
-    // A migrated user must not point at a template that is about to be deleted
-    `UPDATE managed_users SET preset_id = NULL WHERE preset_id IN (SELECT id FROM permission_templates WHERE is_builtin = 1)`,
     // The old built-in templates are replaced by presets defined in code; custom templates stay
     `DELETE FROM permission_templates WHERE is_builtin = 1`,
   ],

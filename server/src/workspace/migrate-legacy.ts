@@ -6,7 +6,8 @@ import { decryptWith, encryptWith } from '../services/crypto.js';
 import { openWorkspace, type Workspace } from './registry.js';
 import * as q from './queries.js';
 import { getUser } from './users-queries.js';
-import { importV1TokenRow } from './v1-convert.js';
+import type { TokenStatus } from './types.js';
+import { builtinTemplateIds, importV1TokenRow } from './v1-convert.js';
 
 export interface LegacyMigrationResult {
   migrated: boolean;
@@ -147,6 +148,7 @@ export function migrateOwner(legacy: Database.Database, ws: Workspace, master: B
     // 2. Tokens, attached to the account of their contract. One bad row is skipped, never fatal.
     const hasRegen = hasColumn(legacy, 'managed_tokens', 'last_regenerated_at');
     const hasCleaned = hasColumn(legacy, 'managed_tokens', 'cleaned_up_at');
+    const builtinTemplates = hasColumn(legacy, 'permission_templates', 'is_builtin') ? builtinTemplateIds(legacy) : new Set<string>();
     for (const r of legacy.prepare(`SELECT * FROM managed_tokens WHERE ${ownerFilter}`).all(ws.email) as Row[]) {
       const match = SUB_USER_CONTRACT.exec(String(r.sub_user_email));
       if (!match) {
@@ -170,8 +172,8 @@ export function migrateOwner(legacy: Database.Database, ws: Workspace, master: B
         ttl_seconds: Number(r.ttl_seconds), created_at: String(r.created_at), expires_at: String(r.expires_at),
         last_regenerated_at: hasRegen ? (r.last_regenerated_at as string | null) : null,
         cleaned_up_at: hasCleaned ? (r.cleaned_up_at as string | null) : null,
-        status: r.status as q.NewTokenRow['status'], cleanup_on_delete: Number(r.cleanup_on_delete),
-      }, { orIgnore: true });
+        status: r.status as TokenStatus, cleanup_on_delete: Number(r.cleanup_on_delete),
+      }, { orIgnore: true, builtinTemplates });
       tokens++;
     }
 

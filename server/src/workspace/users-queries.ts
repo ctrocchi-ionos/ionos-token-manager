@@ -32,6 +32,16 @@ export function insertUser(db: DB, u: NewUserRow): void {
       u.permissions, u.shared_resources, u.preset_id, u.origin, u.delete_mode, u.auto_cleanup, u.status);
 }
 
+/** Insert a complete user row, keeping its original timestamps and sync state (restore). */
+export function insertUserRow(db: DB, u: UserRow): void {
+  db.prepare(`INSERT INTO managed_users (id, account_id, name, description, ionos_user_id, ionos_group_id, email, password_enc,
+      permissions, shared_resources, preset_id, origin, delete_mode, auto_cleanup, status, created_at, deleted_at, last_sync_at, sync_state)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(u.id, u.account_id, u.name, u.description, u.ionos_user_id, u.ionos_group_id, u.email, u.password_enc,
+      u.permissions, u.shared_resources, u.preset_id, u.origin, u.delete_mode, u.auto_cleanup, u.status,
+      u.created_at, u.deleted_at, u.last_sync_at, u.sync_state);
+}
+
 export function getUser(db: DB, id: string): UserRow | undefined {
   return db.prepare('SELECT * FROM managed_users WHERE id = ?').get(id) as UserRow | undefined;
 }
@@ -80,6 +90,13 @@ export function insertCredential(db: DB, c: NewCredentialRow): void {
   db.prepare(`INSERT INTO user_credentials (id, user_id, kind, label, ionos_ref, ttl_seconds, expires_at, status)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(c.id, c.user_id, c.kind, c.label, c.ionos_ref, c.ttl_seconds, c.expires_at, c.status);
+}
+
+/** Insert a complete credential row, keeping its original timestamps (restore). */
+export function insertCredentialRow(db: DB, c: CredentialRow): void {
+  db.prepare(`INSERT INTO user_credentials (id, user_id, kind, label, ionos_ref, ttl_seconds, expires_at, status, created_at, revoked_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(c.id, c.user_id, c.kind, c.label, c.ionos_ref, c.ttl_seconds, c.expires_at, c.status, c.created_at, c.revoked_at);
 }
 
 export function listCredentials(db: DB, userId: string): CredentialRow[] {
